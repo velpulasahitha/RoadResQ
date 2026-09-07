@@ -20,7 +20,10 @@ import {
   User,
   Search,
   Truck,
-  ArrowRight
+  ArrowRight,
+  Package,
+  Store,
+  Check
 } from 'lucide-react';
 
 export const MechanicDashboard = () => {
@@ -28,12 +31,16 @@ export const MechanicDashboard = () => {
 
   const [mechProfile, setMechProfile] = useState(null);
   const [requests, setRequests] = useState([]);
+  const [catalogParts, setCatalogParts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [togglingAvailability, setTogglingAvailability] = useState(false);
   const [updatingLocation, setUpdatingLocation] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+
+  // Estimate state per assignment
+  const [estimateForms, setEstimateForms] = useState({});
 
   // Profile edit modal state
   const [showEditModal, setShowEditModal] = useState(false);
@@ -44,11 +51,234 @@ export const MechanicDashboard = () => {
     phone: ''
   });
 
+  // Spare part order modal state
+  const [showPartModal, setShowPartModal] = useState(false);
+  const [availableStores, setAvailableStores] = useState([]);
+  const [loadingStores, setLoadingStores] = useState(false);
+  const [partOrderForm, setPartOrderForm] = useState({
+    request_id: null,
+    part_id: '',
+    part_name: '',
+    quantity: 1,
+    price: 0,
+    store_id: '',
+    notes: ''
+  });
+
+  // Towing modal state
+  const [showTowingModal, setShowTowingModal] = useState(false);
+  const [towingForm, setTowingForm] = useState({
+    request_id: null,
+    drop_location: '',
+    notes: ''
+  });
+
+  // Mechanic Transit modal state
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferForm, setTransferForm] = useState({
+    request_id: null,
+    pickup_location: '',
+    drop_location: '',
+    notes: ''
+  });
+
+  const handleEstimateChange = (assignmentId, field, value) => {
+    setEstimateForms(prev => ({
+      ...prev,
+      [assignmentId]: {
+        ...(prev[assignmentId] || {}),
+        [field]: value
+      }
+    }));
+  };
+
+  const handleSaveEstimate = async (assignmentId) => {
+    setActionLoadingId(assignmentId);
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      const form = estimateForms[assignmentId] || {};
+      const res = await api.patch(`/mechanics/requests/${assignmentId}/estimate`, {
+        estimated_labor_cost: form.labor || 0,
+        estimated_parts_cost: form.parts || 0,
+        estimate_notes: form.notes || ''
+      });
+      if (res.success) {
+        setStatusMessage('Repair estimate saved and sent to vehicle owner timeline.');
+        loadMechanicData();
+      }
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to save repair estimate.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const fetchAvailableStores = async (partId, partName, quantity) => {
+    setLoadingStores(true);
+    try {
+      const params = new URLSearchParams();
+      if (partId) params.append('part_id', partId);
+      if (partName) params.append('part_name', partName);
+      if (quantity) params.append('quantity', quantity);
+      if (mechProfile?.latitude && mechProfile?.longitude) {
+        params.append('latitude', mechProfile.latitude);
+        params.append('longitude', mechProfile.longitude);
+      }
+      const res = await api.get(`/spare-parts/stores/available?${params.toString()}`);
+      if (res.success) {
+        setAvailableStores(res.data || []);
+      }
+    } catch (err) {
+      console.error('Error fetching available stores:', err);
+    } finally {
+      setLoadingStores(false);
+    }
+  };
+
+  const handleOpenPartModal = (requestId) => {
+    setPartOrderForm({
+      request_id: requestId,
+      part_id: '',
+      part_name: '',
+      quantity: 1,
+      price: 0,
+      store_id: '',
+      notes: ''
+    });
+    setAvailableStores([]);
+    setShowPartModal(true);
+    fetchAvailableStores('', '', 1);
+  };
+
+  const handleSelectCatalogPart = (e) => {
+    const selectedId = e.target.value;
+    if (!selectedId) {
+      setPartOrderForm(prev => ({ ...prev, part_id: '', part_name: '', price: 0, store_id: '' }));
+      fetchAvailableStores('', '', partOrderForm.quantity);
+      return;
+    }
+    const part = catalogParts.find(p => p.id === selectedId);
+    if (part) {
+      setPartOrderForm(prev => ({
+        ...prev,
+        part_id: part.id,
+        part_name: part.name,
+        price: parseFloat(part.price) || 0,
+        store_id: ''
+      }));
+      fetchAvailableStores(part.id, part.name, partOrderForm.quantity);
+    }
+  };
+
+  const handlePartNameInput = (nameVal) => {
+    setPartOrderForm(prev => ({
+      ...prev,
+      part_name: nameVal,
+      part_id: '',
+      store_id: ''
+    }));
+  };
+
+  const handleSearchStores = () => {
+    fetchAvailableStores(partOrderForm.part_id, partOrderForm.part_name, partOrderForm.quantity);
+  };
+
+  const handleSelectStore = (store) => {
+    setPartOrderForm(prev => ({
+      ...prev,
+      store_id: store.store_id,
+      price: store.price > 0 ? store.price : prev.price,
+      part_id: store.part_id || prev.part_id,
+      part_name: store.part_name || prev.part_name
+    }));
+  };
+
+  const handleSubmitPartOrder = async (e) => {
+    e.preventDefault();
+    if (!partOrderForm.part_name.trim()) {
+      alert('Please enter or select a spare part name.');
+      return;
+    }
+    if (!partOrderForm.store_id) {
+      alert('Please select an available store from the list below to fulfill your order.');
+      return;
+    }
+    setActionLoadingId(partOrderForm.request_id);
+    try {
+      const res = await api.post('/spare-parts/orders', partOrderForm);
+      if (res.success) {
+        setShowPartModal(false);
+        const selectedStore = availableStores.find(s => s.store_id === partOrderForm.store_id);
+        setStatusMessage(`Spare part ordered: ${partOrderForm.part_name} from ${selectedStore?.store_name || 'Store'}. Dispatched to partner store.`);
+        loadMechanicData();
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to order spare part.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleOpenTowingModal = (requestId) => {
+    setTowingForm({
+      request_id: requestId,
+      drop_location: mechProfile?.workshop_address || 'Service Workshop Hub, Hitech City',
+      notes: 'Vehicle requires towing transport to workshop'
+    });
+    setShowTowingModal(true);
+  };
+
+  const handleSubmitTowing = async (e) => {
+    e.preventDefault();
+    setActionLoadingId(towingForm.request_id);
+    try {
+      const res = await api.post('/transport/towing', towingForm);
+      if (res.success) {
+        setShowTowingModal(false);
+        setStatusMessage('Towing recovery requested! Transport fleet notified.');
+        loadMechanicData();
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to request towing.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleOpenTransferModal = (requestId, dropLocation) => {
+    setTransferForm({
+      request_id: requestId,
+      pickup_location: mechProfile?.workshop_address || 'Mechanic Current Location',
+      drop_location: dropLocation || 'Breakdown Scene',
+      notes: 'Mechanic requires transport transit to customer location'
+    });
+    setShowTransferModal(true);
+  };
+
+  const handleSubmitTransfer = async (e) => {
+    e.preventDefault();
+    setActionLoadingId(transferForm.request_id);
+    try {
+      const res = await api.post('/transport/mechanic-transfer', transferForm);
+      if (res.success) {
+        setShowTransferModal(false);
+        setStatusMessage('Mechanic transit requested! Transport agent network notified.');
+        loadMechanicData();
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to request transit.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
   const loadMechanicData = async () => {
     try {
-      const [profRes, reqsRes] = await Promise.all([
+      const [profRes, reqsRes, partsRes] = await Promise.all([
         api.get('/mechanics/profile'),
-        api.get('/mechanics/requests')
+        api.get('/mechanics/requests'),
+        api.get('/spare-parts').catch(() => ({ success: false, data: [] }))
       ]);
 
       if (profRes.success && profRes.data) {
@@ -63,6 +293,10 @@ export const MechanicDashboard = () => {
 
       if (reqsRes.success) {
         setRequests(reqsRes.data || []);
+      }
+
+      if (partsRes.success) {
+        setCatalogParts(partsRes.data || []);
       }
     } catch (err) {
       console.error('Error loading mechanic dashboard data:', err);
@@ -470,7 +704,14 @@ export const MechanicDashboard = () => {
                       </div>
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '0.875rem', color: 'var(--text-primary)' }}>
                         <MapPin size={15} color="var(--primary)" style={{ marginTop: '2px', flexShrink: 0 }} />
-                        <span>{req?.location_text || (req?.latitude && req?.longitude ? `${req.latitude.toFixed(4)}, ${req.longitude.toFixed(4)}` : 'Location available on dispatch')}</span>
+                        <div style={{ display: 'flex', flexDirection: 'column' }}>
+                          <span style={{ fontWeight: 600 }}>{req?.location_text || 'Location available'}</span>
+                          {req?.latitude && req?.longitude && (
+                            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                              GPS: {parseFloat(req.latitude).toFixed(4)}, {parseFloat(req.longitude).toFixed(4)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -486,108 +727,283 @@ export const MechanicDashboard = () => {
                     </div>
                   </div>
 
-                  {/* Actions & Lifecycle Controls for Mechanic */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.25rem' }}>
-                    {/* 1. Initial Assignment Pending Acceptance */}
-                    {assignment.status === 'ASSIGNED' && (
-                      <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                        <button
-                          onClick={() => handleRejectRequest(assignment.id)}
-                          disabled={isActing}
-                          className="btn btn-secondary btn-sm"
-                          style={{ color: 'var(--danger)' }}
-                        >
-                          <XCircle size={16} />
-                          <span>Decline</span>
-                        </button>
-
-                        <button
-                          onClick={() => handleAcceptRequest(assignment.id)}
-                          disabled={isActing}
-                          className="btn btn-primary btn-sm"
-                          style={{ background: '#10b981', borderColor: '#10b981' }}
-                        >
-                          <CheckCircle2 size={16} />
-                          <span>{isActing ? 'Accepting...' : 'Accept Service Request'}</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* 2. Accepted -> Ready to Start Journey */}
-                    {(assignment.status === 'ACCEPTED' || req?.status === 'MECHANIC_ACCEPTED' || (assignment.status === 'ACCEPTED' && req?.status === 'MECHANIC_ASSIGNED')) && req?.status !== 'MECHANIC_ON_THE_WAY' && req?.status !== 'MECHANIC_ARRIVED' && req?.status !== 'DIAGNOSING' && req?.status !== 'REPAIRING' && req?.status !== 'COMPLETED' && req?.status !== 'TOWING_REQUIRED' && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#f0fdf4', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bbf7d0' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#15803d', fontWeight: 700, fontSize: '0.875rem' }}>
-                          <CheckCircle2 size={18} />
-                          <span>Request Accepted — Ready for dispatch</span>
-                        </div>
-                        <button
-                          onClick={() => handleUpdateServiceStatus(assignment.id, 'MECHANIC_ON_THE_WAY')}
-                          disabled={isActing}
-                          className="btn btn-primary btn-sm"
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-                        >
-                          <Navigation size={16} />
-                          <span>{isActing ? 'Updating...' : 'Start Journey'}</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* 3. On the Way -> Mark Arrived */}
-                    {req?.status === 'MECHANIC_ON_THE_WAY' && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#eef2ff', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #c7d2fe' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#4338ca', fontWeight: 700, fontSize: '0.875rem' }}>
-                          <Navigation size={18} className="spin" />
-                          <span>En route to breakdown location</span>
-                        </div>
-                        <button
-                          onClick={() => handleUpdateServiceStatus(assignment.id, 'MECHANIC_ARRIVED')}
-                          disabled={isActing}
-                          className="btn btn-primary btn-sm"
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#d97706', borderColor: '#d97706' }}
-                        >
-                          <MapPin size={16} />
-                          <span>{isActing ? 'Updating...' : 'Mark Arrived'}</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* 4. Arrived -> Start Diagnosis */}
-                    {req?.status === 'MECHANIC_ARRIVED' && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#fffbeb', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #fde68a' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#b45309', fontWeight: 700, fontSize: '0.875rem' }}>
-                          <MapPin size={18} />
-                          <span>Arrived on site with customer</span>
-                        </div>
-                        <button
-                          onClick={() => handleUpdateServiceStatus(assignment.id, 'DIAGNOSING')}
-                          disabled={isActing}
-                          className="btn btn-primary btn-sm"
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#7e22ce', borderColor: '#7e22ce' }}
-                        >
-                          <Search size={16} />
-                          <span>{isActing ? 'Updating...' : 'Start Diagnosis'}</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* 5. Diagnosing -> Start Repair OR Towing Required */}
-                    {req?.status === 'DIAGNOSING' && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#faf5ff', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #e9d5ff' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#7e22ce', fontWeight: 700, fontSize: '0.875rem' }}>
-                          <Search size={18} />
-                          <span>Diagnosing vehicle & fault finding</span>
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {/* Actions & Lifecycle Controls for Mechanic */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.25rem' }}>
+                      {/* 1. Initial Assignment Pending Acceptance */}
+                      {assignment.status === 'ASSIGNED' && (
+                        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                           <button
-                            onClick={() => handleUpdateServiceStatus(assignment.id, 'TOWING_REQUIRED')}
+                            onClick={() => handleRejectRequest(assignment.id)}
                             disabled={isActing}
                             className="btn btn-secondary btn-sm"
-                            style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#b91c1c', borderColor: '#fca5a5' }}
+                            style={{ color: 'var(--danger)' }}
                           >
-                            <Truck size={16} />
-                            <span>{isActing ? 'Updating...' : 'Towing Required'}</span>
+                            <XCircle size={16} />
+                            <span>Decline</span>
                           </button>
 
+                          <button
+                            onClick={() => handleAcceptRequest(assignment.id)}
+                            disabled={isActing}
+                            className="btn btn-primary btn-sm"
+                            style={{ background: '#10b981', borderColor: '#10b981' }}
+                          >
+                            <CheckCircle2 size={16} />
+                            <span>{isActing ? 'Accepting...' : 'Accept Service Request'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* 2. Accepted -> Start Journey */}
+                      {assignment.status === 'ACCEPTED' && ['MECHANIC_ASSIGNED', 'ACCEPTED', 'MECHANIC_ACCEPTED'].includes(req?.status || assignment.status) && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#eff6ff', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bfdbfe' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#1d4ed8', fontWeight: 700, fontSize: '0.875rem' }}>
+                            <CheckCircle2 size={18} />
+                            <span>Request Accepted — Ready to depart for breakdown</span>
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <button
+                              onClick={() => handleOpenTransferModal(requestId, req?.location_text)}
+                              disabled={isActing}
+                              className="btn btn-secondary btn-sm"
+                              style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#7e22ce', borderColor: '#d8b4fe', background: '#faf5ff' }}
+                            >
+                              <Truck size={14} />
+                              <span>Request Transit</span>
+                            </button>
+                            <button
+                              onClick={() => handleUpdateServiceStatus(assignment.id, 'MECHANIC_ON_THE_WAY')}
+                              disabled={isActing}
+                              className="btn btn-primary btn-sm"
+                              style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                            >
+                              <Navigation size={16} />
+                              <span>{isActing ? 'Updating...' : 'Start Journey'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 3. On the Way -> Mark Arrived */}
+                      {(req?.status === 'MECHANIC_ON_THE_WAY' || assignment.status === 'MECHANIC_ON_THE_WAY') && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#eef2ff', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #c7d2fe' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#4338ca', fontWeight: 700, fontSize: '0.875rem' }}>
+                            <Navigation size={18} className="spin" />
+                            <span>En route to breakdown location</span>
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <button
+                              onClick={() => handleOpenTransferModal(requestId, req?.location_text)}
+                              disabled={isActing}
+                              className="btn btn-secondary btn-sm"
+                              style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#7e22ce', borderColor: '#d8b4fe', background: '#faf5ff' }}
+                            >
+                              <Truck size={14} />
+                              <span>Request Transit</span>
+                            </button>
+                            <button
+                              onClick={() => handleUpdateServiceStatus(assignment.id, 'MECHANIC_ARRIVED')}
+                              disabled={isActing}
+                              className="btn btn-primary btn-sm"
+                              style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#d97706', borderColor: '#d97706' }}
+                            >
+                              <MapPin size={16} />
+                              <span>{isActing ? 'Updating...' : 'Mark Arrived'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 4. Arrived -> Start Diagnosis */}
+                      {(req?.status === 'MECHANIC_ARRIVED' || assignment.status === 'MECHANIC_ARRIVED') && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#fffbeb', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #fde68a' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#b45309', fontWeight: 700, fontSize: '0.875rem' }}>
+                            <MapPin size={18} />
+                            <span>Arrived on site with customer</span>
+                          </div>
+                          <button
+                            onClick={() => handleUpdateServiceStatus(assignment.id, 'DIAGNOSING')}
+                            disabled={isActing}
+                            className="btn btn-primary btn-sm"
+                            style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#7e22ce', borderColor: '#7e22ce' }}
+                          >
+                            <Search size={16} />
+                            <span>{isActing ? 'Updating...' : 'Start Diagnosis'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* 5. Diagnosing -> Show Estimate + Repair/Spare-Part/Towing Choices */}
+                      {(req?.status === 'DIAGNOSING' || assignment.status === 'DIAGNOSING') && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', background: '#faf5ff', padding: '1.25rem', borderRadius: 'var(--radius-md)', border: '1px solid #e9d5ff' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#7e22ce', fontWeight: 800, fontSize: '0.95rem' }}>
+                            <Search size={18} />
+                            <span>Vehicle Diagnosis in Progress</span>
+                          </div>
+
+                          {/* Minimal Repair Estimate Form */}
+                          <div style={{ background: '#ffffff', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid #d8b4fe' }}>
+                            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#6b21a8', marginBottom: '0.65rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <Wrench size={15} />
+                              <span>Give Repair Estimate (Optional)</span>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.65rem' }}>
+                              <div>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '3px' }}>
+                                  Labor Cost (₹)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  className="form-input"
+                                  placeholder="e.g. 500"
+                                  value={estimateForms[assignment.id]?.labor ?? assignment.estimated_labor_cost ?? ''}
+                                  onChange={(e) => handleEstimateChange(assignment.id, 'labor', e.target.value)}
+                                  style={{ padding: '0.4rem 0.6rem', fontSize: '0.85rem' }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '3px' }}>
+                                  Parts Cost (₹)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  className="form-input"
+                                  placeholder="e.g. 1200"
+                                  value={estimateForms[assignment.id]?.parts ?? assignment.estimated_parts_cost ?? ''}
+                                  onChange={(e) => handleEstimateChange(assignment.id, 'parts', e.target.value)}
+                                  style={{ padding: '0.4rem 0.6rem', fontSize: '0.85rem' }}
+                                />
+                              </div>
+                              <div style={{ gridColumn: 'span 2' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '3px' }}>
+                                  Diagnostic / Work Notes
+                                </label>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  placeholder="e.g. Battery terminal loose, alternator belt worn"
+                                  value={estimateForms[assignment.id]?.notes ?? assignment.estimate_notes ?? ''}
+                                  onChange={(e) => handleEstimateChange(assignment.id, 'notes', e.target.value)}
+                                  style={{ padding: '0.4rem 0.6rem', fontSize: '0.85rem' }}
+                                />
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.65rem' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveEstimate(assignment.id)}
+                                disabled={isActing}
+                                className="btn btn-secondary btn-sm"
+                                style={{ fontSize: '0.78rem', padding: '0.25rem 0.65rem' }}
+                              >
+                                Save Estimate
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 3 Distinct Action Choices */}
+                          <div>
+                            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.5rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                              Select Resolution Path:
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                              <button
+                                onClick={() => handleOpenPartModal(requestId)}
+                                disabled={isActing}
+                                className="btn btn-secondary btn-sm"
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#2563eb', borderColor: '#93c5fd', background: '#eff6ff', fontWeight: 700 }}
+                              >
+                                <Package size={16} />
+                                <span>Spare Part Required</span>
+                              </button>
+
+                              <button
+                                onClick={() => handleOpenTowingModal(requestId)}
+                                disabled={isActing}
+                                className="btn btn-secondary btn-sm"
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#b91c1c', borderColor: '#fca5a5', background: '#fef2f2', fontWeight: 700 }}
+                              >
+                                <Truck size={16} />
+                                <span>Towing Required</span>
+                              </button>
+
+                              <button
+                                onClick={() => handleUpdateServiceStatus(assignment.id, 'REPAIRING')}
+                                disabled={isActing}
+                                className="btn btn-primary btn-sm"
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#ea580c', borderColor: '#ea580c', fontWeight: 700 }}
+                              >
+                                <Wrench size={16} />
+                                <span>Repair Possible (Start Repair)</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 6. Spare Part Order Info & Status Display */}
+                      {req?.spare_part_orders && req.spare_part_orders.length > 0 && (
+                        <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #cbd5e1', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
+                            Ordered Spare Part Information
+                          </div>
+                          {req.spare_part_orders.map(order => (
+                            <div key={order.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                              <div>
+                                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                                  Part: {order.part_name} <span style={{ color: 'var(--text-muted)' }}>(Qty: {order.quantity})</span>
+                                </div>
+                                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                  Store: <strong>{order.spare_part_stores?.store_name || 'Partner Auto Store'}</strong> • ₹{order.price}
+                                </div>
+                              </div>
+                              <span className={`status-badge ${order.status === 'DELIVERED' ? 'status-active' : 'status-pending'}`}>
+                                Order {order.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 6b. Transport Agent & Delivery Tracking Display */}
+                      {req?.transport_requests && req.transport_requests.length > 0 && (
+                        <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #cbd5e1', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
+                            Transport Agent Network Activity
+                          </div>
+                          {req.transport_requests.map(tReq => (
+                            <div key={tReq.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', background: 'white', padding: '0.65rem 0.85rem', borderRadius: '4px', border: '1px solid #e2e8f0' }}>
+                              <div>
+                                <div style={{ fontWeight: 700, fontSize: '0.875rem' }}>
+                                  {tReq.type === 'SPARE_PART_DELIVERY' && '📦 Spare Part Delivery'}
+                                  {tReq.type === 'MECHANIC_TRANSFER' && '👨🔧 Mechanic Transit'}
+                                  {(tReq.type === 'VEHICLE_TOWING' || tReq.type === 'TOWING') && '🚗 Vehicle Towing'}
+                                </div>
+                                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                                  {tReq.transport_providers ? (
+                                    <>Agent: <strong>{tReq.transport_providers.provider_name}</strong> • {tReq.transport_providers.vehicle_type} ({tReq.transport_providers.vehicle_number || ''}) {tReq.transport_providers.phone ? `• Ph: ${tReq.transport_providers.phone}` : ''}</>
+                                  ) : (
+                                    <span style={{ color: '#d97706' }}>Broadcasting to nearby transport agents...</span>
+                                  )}
+                                </div>
+                              </div>
+                              <span className={`status-badge ${tReq.status === 'DELIVERED' || tReq.status === 'COMPLETED' ? 'status-active' : 'status-pending'}`}>
+                                {tReq.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 7. Spare Part Required / Ordered -> Waiting for Store Delivery */}
+                      {(req?.status === 'PART_REQUIRED' || req?.status === 'PART_ORDERED' || assignment.status === 'PART_REQUIRED' || assignment.status === 'PART_ORDERED') && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#eff6ff', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bfdbfe' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#1d4ed8', fontWeight: 700, fontSize: '0.875rem' }}>
+                            <Package size={18} className="spin" />
+                            <span>Spare Part Ordered — Waiting for store delivery</span>
+                          </div>
                           <button
                             onClick={() => handleUpdateServiceStatus(assignment.id, 'REPAIRING')}
                             disabled={isActing}
@@ -595,53 +1011,398 @@ export const MechanicDashboard = () => {
                             style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#ea580c', borderColor: '#ea580c' }}
                           >
                             <Wrench size={16} />
-                            <span>{isActing ? 'Updating...' : 'Start Repair'}</span>
+                            <span>Resume Repair</span>
                           </button>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {/* 6. Repairing -> Complete Service */}
-                    {req?.status === 'REPAIRING' && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#fff7ed', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #fed7aa' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#c2410c', fontWeight: 700, fontSize: '0.875rem' }}>
-                          <Wrench size={18} />
-                          <span>Roadside repairs in progress</span>
+                      {/* 8. Spare Part Delivered -> Ready to Resume */}
+                      {(req?.status === 'PART_DELIVERED' || assignment.status === 'PART_DELIVERED') && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#f0fdf4', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bbf7d0' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#15803d', fontWeight: 700, fontSize: '0.875rem' }}>
+                            <CheckCircle2 size={18} />
+                            <span>Spare Part Delivered on site! Ready to fit & repair.</span>
+                          </div>
+                          <button
+                            onClick={() => handleUpdateServiceStatus(assignment.id, 'REPAIRING')}
+                            disabled={isActing}
+                            className="btn btn-primary btn-sm"
+                            style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#ea580c', borderColor: '#ea580c' }}
+                          >
+                            <Wrench size={16} />
+                            <span>Resume Repair</span>
+                          </button>
                         </div>
-                        <button
-                          onClick={() => handleUpdateServiceStatus(assignment.id, 'COMPLETED')}
-                          disabled={isActing}
-                          className="btn btn-primary btn-sm"
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#10b981', borderColor: '#10b981' }}
-                        >
-                          <CheckCircle2 size={16} />
-                          <span>{isActing ? 'Updating...' : 'Complete Service'}</span>
-                        </button>
-                      </div>
-                    )}
+                      )}
 
-                    {/* 7. Completed */}
-                    {req?.status === 'COMPLETED' && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#15803d', fontWeight: 700, fontSize: '0.9rem', background: '#f0fdf4', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bbf7d0' }}>
-                        <CheckCircle2 size={18} />
-                        <span>Service Completed! Roadside assistance finished successfully.</span>
-                      </div>
-                    )}
+                      {/* 9. Towing Statuses */}
+                      {(req?.status === 'TOWING_REQUIRED' || assignment.status === 'TOWING_REQUIRED') && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#b91c1c', fontWeight: 700, fontSize: '0.9rem', background: '#fef2f2', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #fecaca' }}>
+                          <Truck size={18} />
+                          <span>Towing Requested — Waiting for recovery provider assignment.</span>
+                        </div>
+                      )}
 
-                    {/* 8. Towing Required */}
-                    {req?.status === 'TOWING_REQUIRED' && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#b91c1c', fontWeight: 700, fontSize: '0.9rem', background: '#fef2f2', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #fecaca' }}>
-                        <Truck size={18} />
-                        <span>Towing Required — Vehicle flagged for recovery transport.</span>
-                      </div>
-                    )}
+                      {(req?.status === 'TOWING' || assignment.status === 'TOWING') && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#4338ca', fontWeight: 700, fontSize: '0.9rem', background: '#eef2ff', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #c7d2fe' }}>
+                          <Truck size={18} className="spin" />
+                          <span>Towing in Progress — Vehicle en route to service workshop.</span>
+                        </div>
+                      )}
+
+                      {(req?.status === 'WORKSHOP' || assignment.status === 'WORKSHOP') && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#faf5ff', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #e9d5ff' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#7e22ce', fontWeight: 700, fontSize: '0.875rem' }}>
+                            <Wrench size={18} />
+                            <span>Vehicle safely arrived at workshop.</span>
+                          </div>
+                          <button
+                            onClick={() => handleUpdateServiceStatus(assignment.id, 'REPAIRING')}
+                            disabled={isActing}
+                            className="btn btn-primary btn-sm"
+                            style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#ea580c', borderColor: '#ea580c' }}
+                          >
+                            <Wrench size={16} />
+                            <span>Start Workshop Repair</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* 10. Repairing -> Complete Service */}
+                      {(req?.status === 'REPAIRING' || assignment.status === 'REPAIRING') && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', background: '#fff7ed', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #fed7aa' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#c2410c', fontWeight: 700, fontSize: '0.875rem' }}>
+                            <Wrench size={18} />
+                            <span>Roadside repairs in progress</span>
+                          </div>
+                          <button
+                            onClick={() => handleUpdateServiceStatus(assignment.id, 'COMPLETED')}
+                            disabled={isActing}
+                            className="btn btn-primary btn-sm"
+                            style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#10b981', borderColor: '#10b981' }}
+                          >
+                            <CheckCircle2 size={16} />
+                            <span>{isActing ? 'Updating...' : 'Complete Service'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* 11. Completed */}
+                      {(req?.status === 'COMPLETED' || assignment.status === 'COMPLETED') && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#15803d', fontWeight: 700, fontSize: '0.9rem', background: '#f0fdf4', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bbf7d0' }}>
+                          <CheckCircle2 size={18} />
+                          <span>Service Completed! Roadside assistance finished successfully.</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
         )}
       </div>
+
+      {/* Spare Part Order Modal */}
+      {showPartModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
+          <div className="card" style={{ maxWidth: '580px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
+            <h3 className="card-title" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Package size={20} color="var(--primary)" />
+              <span>Order Spare Part for Breakdown</span>
+            </h3>
+            <form onSubmit={handleSubmitPartOrder}>
+              <div className="form-group">
+                <label className="form-label">Pick from Catalog (Optional)</label>
+                <select className="form-input" onChange={handleSelectCatalogPart} value={partOrderForm.part_id}>
+                  <option value="">-- Select Catalog Part or Type Custom Below --</option>
+                  {catalogParts.map(part => (
+                    <option key={part.id} value={part.id}>
+                      {part.name} ({part.brand}) — ₹{part.price}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                  <label className="form-label" style={{ marginBottom: 0 }}>Part Name / Description *</label>
+                  <button
+                    type="button"
+                    onClick={handleSearchStores}
+                    disabled={loadingStores}
+                    style={{ fontSize: '0.75rem', color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '3px' }}
+                  >
+                    <Search size={12} />
+                    <span>Find Stores</span>
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. 12V 45Ah Battery, Brake Pads, Alternator Belt"
+                  value={partOrderForm.part_name}
+                  onChange={(e) => handlePartNameInput(e.target.value)}
+                  onBlur={handleSearchStores}
+                  required
+                />
+              </div>
+
+              <div className="grid-2">
+                <div className="form-group">
+                  <label className="form-label">Quantity</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-input"
+                    value={partOrderForm.quantity}
+                    onChange={(e) => {
+                      const qty = parseInt(e.target.value, 10) || 1;
+                      setPartOrderForm({ ...partOrderForm, quantity: qty });
+                      fetchAvailableStores(partOrderForm.part_id, partOrderForm.part_name, qty);
+                    }}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Estimated Unit Price (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="50"
+                    className="form-input"
+                    value={partOrderForm.price}
+                    onChange={(e) => setPartOrderForm({ ...partOrderForm, price: parseFloat(e.target.value) || 0 })}
+                  />
+                </div>
+              </div>
+
+              {/* STORE SELECTION SECTION */}
+              <div className="form-group" style={{ marginTop: '0.5rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                  <label className="form-label" style={{ fontWeight: 800, marginBottom: 0, color: 'var(--text-primary)' }}>
+                    Available Stores * (Select one store to order)
+                  </label>
+                  {loadingStores && (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <RefreshCw size={11} className="spin" /> Searching stores...
+                    </span>
+                  )}
+                </div>
+
+                {availableStores.length === 0 && !loadingStores ? (
+                  <div style={{ padding: '0.85rem', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 'var(--radius-sm)', fontSize: '0.85rem', color: '#b45309' }}>
+                    No stores currently found for "{partOrderForm.part_name || 'this item'}". Try clicking <strong>Find Stores</strong> or selecting a part from the catalog above.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxHeight: '200px', overflowY: 'auto', paddingRight: '0.25rem' }}>
+                    {availableStores.map(store => {
+                      const isSelected = partOrderForm.store_id === store.store_id;
+
+                      return (
+                        <div
+                          key={store.store_id}
+                          onClick={() => handleSelectStore(store)}
+                          style={{
+                            padding: '0.75rem 0.9rem',
+                            border: isSelected ? '2px solid #2563eb' : '1px solid var(--border)',
+                            borderRadius: 'var(--radius-md)',
+                            background: isSelected ? '#eff6ff' : 'var(--bg-subtle)',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            transition: 'all 0.15s ease'
+                          }}
+                        >
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <span style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                                {store.store_name}
+                              </span>
+                              {store.verified && <ShieldCheck size={14} color="var(--primary)" />}
+                              {store.distance_km !== null && (
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', background: 'white', padding: '0.1rem 0.35rem', borderRadius: '4px', border: '1px solid var(--border)' }}>
+                                  📍 {store.distance_km} km
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                              {store.address}
+                            </div>
+                            <div style={{ fontSize: '0.78rem', color: '#16a34a', fontWeight: 600 }}>
+                              {store.brand ? `${store.brand} • ` : ''}
+                              {typeof store.stock_quantity === 'number' ? `Stock: ${store.stock_quantity} available` : store.stock_quantity}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.35rem' }}>
+                            {store.price > 0 && (
+                              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--primary)' }}>
+                                ₹{store.price}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSelectStore(store);
+                              }}
+                              className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ padding: '0.25rem 0.6rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}
+                            >
+                              {isSelected ? (
+                                <>
+                                  <Check size={12} />
+                                  <span>Selected</span>
+                                </>
+                              ) : (
+                                <span>Select</span>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="form-group" style={{ marginTop: '0.75rem' }}>
+                <label className="form-label">Mechanic Notes / Urgency</label>
+                <textarea
+                  className="form-input"
+                  rows="2"
+                  placeholder="e.g. Urgent delivery needed on NH-65 roadside"
+                  value={partOrderForm.notes}
+                  onChange={(e) => setPartOrderForm({ ...partOrderForm, notes: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', alignItems: 'center', marginTop: '1.25rem' }}>
+                <button type="button" onClick={() => setShowPartModal(false)} className="btn btn-secondary btn-sm">
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!partOrderForm.store_id || actionLoadingId === partOrderForm.request_id}
+                  className="btn btn-primary btn-sm"
+                  style={{
+                    background: partOrderForm.store_id ? '#2563eb' : '#94a3b8',
+                    borderColor: partOrderForm.store_id ? '#2563eb' : '#94a3b8',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <Package size={15} />
+                  <span>{actionLoadingId === partOrderForm.request_id ? 'Placing Order...' : 'Place Part Order'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Towing Request Modal */}
+      {showTowingModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
+          <div className="card" style={{ maxWidth: '520px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
+            <h3 className="card-title" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Truck size={20} color="var(--danger)" />
+              <span>Request Towing & Vehicle Recovery</span>
+            </h3>
+            <form onSubmit={handleSubmitTowing}>
+              <div className="form-group">
+                <label className="form-label">Destination / Drop Workshop Address *</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. Supreme Auto Garage, Plot 42, Hitech City"
+                  value={towingForm.drop_location}
+                  onChange={(e) => setTowingForm({ ...towingForm, drop_location: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Towing Notes / Vehicle Condition</label>
+                <textarea
+                  className="form-input"
+                  rows="3"
+                  placeholder="e.g. Front axle locked, requires flatbed tow truck"
+                  value={towingForm.notes}
+                  onChange={(e) => setTowingForm({ ...towingForm, notes: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
+                <button type="button" onClick={() => setShowTowingModal(false)} className="btn btn-secondary btn-sm">
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" style={{ background: '#dc2626', borderColor: '#dc2626' }}>
+                  Dispatch Towing Request
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Mechanic Transfer Modal */}
+      {showTransferModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
+          <div className="card" style={{ maxWidth: '520px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
+            <h3 className="card-title" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Truck size={20} color="var(--primary)" />
+              <span>Request Mechanic Transit to Breakdown</span>
+            </h3>
+            <form onSubmit={handleSubmitTransfer}>
+              <div className="form-group">
+                <label className="form-label">Pickup Location (Mechanic)</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={transferForm.pickup_location}
+                  onChange={(e) => setTransferForm({ ...transferForm, pickup_location: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Destination Location (Breakdown Scene)</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={transferForm.drop_location}
+                  onChange={(e) => setTransferForm({ ...transferForm, drop_location: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Transit Notes (Optional)</label>
+                <textarea
+                  className="form-input"
+                  rows="2"
+                  placeholder="e.g. Carrying heavy tool kit, rapid transit needed"
+                  value={transferForm.notes}
+                  onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
+                <button type="button" onClick={() => setShowTransferModal(false)} className="btn btn-secondary btn-sm">
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" style={{ background: '#7e22ce', borderColor: '#7e22ce' }}>
+                  Broadcast Transit Request
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Edit Profile Modal */}
       {showEditModal && (

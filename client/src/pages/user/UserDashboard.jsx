@@ -25,13 +25,17 @@ export const UserDashboard = () => {
 
   const loadDashboardData = async () => {
     try {
-      const [vRes, rRes] = await Promise.all([
+      const [vRes, rRes] = await Promise.allSettled([
         api.get('/users/vehicles'),
         api.get('/requests')
       ]);
 
-      if (vRes.success) setVehicles(vRes.data || []);
-      if (rRes.success) setRequests(rRes.data || []);
+      if (vRes.status === 'fulfilled' && vRes.value?.success) {
+        setVehicles(vRes.value.data || []);
+      }
+      if (rRes.status === 'fulfilled' && rRes.value?.success) {
+        setRequests(rRes.value.data || []);
+      }
     } catch (err) {
       console.error('Error loading user dashboard data:', err);
     } finally {
@@ -42,7 +46,7 @@ export const UserDashboard = () => {
 
   useEffect(() => {
     loadDashboardData();
-  }, []);
+  }, [user?.id]);
 
   const handleVehicleAdded = (newVehicle) => {
     setVehicles(prev => [newVehicle, ...prev]);
@@ -52,8 +56,8 @@ export const UserDashboard = () => {
     setVehicles(prev => prev.filter(v => v.id !== deletedId));
   };
 
-  const activeRequests = requests.filter(r => r.status !== 'COMPLETED' && r.status !== 'CANCELLED');
-  const pastRequests = requests.filter(r => r.status === 'COMPLETED' || r.status === 'CANCELLED');
+  const activeRequests = (requests || []).filter(r => r && r.status !== 'COMPLETED' && r.status !== 'CANCELLED');
+  const pastRequests = (requests || []).filter(r => r && (r.status === 'COMPLETED' || r.status === 'CANCELLED'));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
@@ -87,13 +91,13 @@ export const UserDashboard = () => {
                   Active Breakdown Request in Progress
                 </div>
                 <div style={{ fontSize: '0.85rem', color: '#b45309' }}>
-                  {activeRequests[0].problem_description} • {activeRequests[0].location_text}
+                  {activeRequests[0]?.problem_description || 'Roadside assistance in progress'} • {activeRequests[0]?.location_text || 'Location available'}
                 </div>
               </div>
             </div>
 
             <Link
-              to={`/requests/${activeRequests[0].id}`}
+              to={`/requests/${activeRequests[0]?.id}`}
               className="btn btn-sm"
               style={{ background: '#f59e0b', color: 'white' }}
             >
@@ -141,42 +145,50 @@ export const UserDashboard = () => {
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {requests.map(req => (
-                <Link
-                  key={req.id}
-                  to={`/requests/${req.id}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.85rem 1rem',
-                    border: '1px solid var(--border)',
-                    borderRadius: 'var(--radius-md)',
-                    background: 'var(--bg-card)',
-                    transition: 'border-color 0.15s ease'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <div style={{ background: req.status === 'CANCELLED' ? '#fee2e2' : 'var(--primary-light)', padding: '0.5rem', borderRadius: 'var(--radius-md)' }}>
-                      <AlertTriangle size={18} color={req.status === 'CANCELLED' ? 'var(--danger)' : 'var(--primary)'} />
-                    </div>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-                        {req.problem_description.length > 35 ? `${req.problem_description.slice(0, 35)}...` : req.problem_description}
-                      </div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span>{req.location_text?.split(',')[0]}</span>
-                        <span>•</span>
-                        <span>{new Date(req.created_at).toLocaleDateString()}</span>
-                      </div>
-                    </div>
-                  </div>
+              {requests.map(req => {
+                const desc = req?.problem_description || 'Assistance Request';
+                const descShort = desc.length > 35 ? `${desc.slice(0, 35)}...` : desc;
+                const locationShort = req?.location_text ? req.location_text.split(',')[0] : 'Location available';
+                const dateStr = req?.created_at ? new Date(req.created_at).toLocaleDateString() : 'Recent';
+                const statusStr = (req?.status || 'PENDING').replace(/_/g, ' ');
 
-                  <span className={`status-badge ${req.status === 'COMPLETED' ? 'status-active' : req.status === 'CANCELLED' ? '' : 'status-pending'}`} style={req.status === 'CANCELLED' ? { background: '#fee2e2', color: '#b91c1c' } : {}}>
-                    {req.status.replace(/_/g, ' ')}
-                  </span>
-                </Link>
-              ))}
+                return (
+                  <Link
+                    key={req.id}
+                    to={`/requests/${req.id}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '0.85rem 1rem',
+                      border: '1px solid var(--border)',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'var(--bg-card)',
+                      transition: 'border-color 0.15s ease'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                      <div style={{ background: req.status === 'CANCELLED' ? '#fee2e2' : 'var(--primary-light)', padding: '0.5rem', borderRadius: 'var(--radius-md)' }}>
+                        <AlertTriangle size={18} color={req.status === 'CANCELLED' ? 'var(--danger)' : 'var(--primary)'} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                          {descShort}
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span>{locationShort}</span>
+                          <span>•</span>
+                          <span>{dateStr}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className={`status-badge ${req.status === 'COMPLETED' ? 'status-active' : req.status === 'CANCELLED' ? '' : 'status-pending'}`} style={req.status === 'CANCELLED' ? { background: '#fee2e2', color: '#b91c1c' } : {}}>
+                      {statusStr}
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           )}
         </div>

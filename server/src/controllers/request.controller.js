@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase.js';
+import { reverseGeocodeCoordinates } from '../services/geocoding.service.js';
 
 export const createRequest = async (req, res, next) => {
   try {
@@ -34,6 +35,12 @@ export const createRequest = async (req, res, next) => {
 
     const username = req.user.name || req.user.email?.split('@')[0] || 'User';
 
+    // Resolve readable location address if not provided or if generic
+    let resolvedLocationText = location_text;
+    if (!resolvedLocationText || resolvedLocationText === 'Detected Location' || resolvedLocationText.includes('Coordinates:')) {
+      resolvedLocationText = await reverseGeocodeCoordinates(latitude, longitude, location_text);
+    }
+
     const { data: breakdownRequest, error } = await db
       .from('breakdown_requests')
       .insert({
@@ -43,7 +50,7 @@ export const createRequest = async (req, res, next) => {
         problem_description: problem_description.trim(),
         latitude: parseFloat(latitude),
         longitude: parseFloat(longitude),
-        location_text: location_text || 'Detected Location',
+        location_text: resolvedLocationText || 'Location available',
         status: 'FINDING_MECHANIC'
       })
       .select('*, vehicle_profiles(*)')
@@ -99,7 +106,7 @@ export const getRequestById = async (req, res, next) => {
 
     const { data: breakdownRequest, error } = await db
       .from('breakdown_requests')
-      .select('*, vehicle_profiles(*), service_assignments(*, mechanics(*))')
+      .select('*, vehicle_profiles(*), service_assignments(*, mechanics(*)), service_updates(*), spare_part_orders(*, spare_part_stores(*))')
       .eq('id', id)
       .single();
 

@@ -20,7 +20,8 @@ import {
   Search,
   Truck,
   RefreshCw,
-  Check
+  Check,
+  Package
 } from 'lucide-react';
 
 const STEPS = [
@@ -47,8 +48,13 @@ const getStepIndex = (status) => {
       return 2;
     case 'DIAGNOSING':
       return 3;
-    case 'REPAIRING':
+    case 'PART_REQUIRED':
+    case 'PART_ORDERED':
+    case 'PART_DELIVERED':
     case 'TOWING_REQUIRED':
+    case 'TOWING':
+    case 'WORKSHOP':
+    case 'REPAIRING':
       return 4;
     case 'COMPLETED':
       return 5;
@@ -62,6 +68,8 @@ export const RequestDetails = () => {
 
   const [request, setRequest] = useState(null);
   const [timeline, setTimeline] = useState([]);
+  const [partOrders, setPartOrders] = useState([]);
+  const [transportJobs, setTransportJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -70,9 +78,11 @@ export const RequestDetails = () => {
   const fetchRequest = async (isManual = false) => {
     if (isManual) setRefreshing(true);
     try {
-      const [reqRes, timeRes] = await Promise.all([
+      const [reqRes, timeRes, partsRes, transRes] = await Promise.all([
         api.get(`/requests/${id}`),
-        api.get(`/requests/${id}/timeline`).catch(() => ({ success: false, data: [] }))
+        api.get(`/requests/${id}/timeline`).catch(() => ({ success: false, data: [] })),
+        api.get(`/spare-parts/requests/${id}/orders`).catch(() => ({ success: false, data: [] })),
+        api.get(`/transport/requests/breakdown/${id}`).catch(() => ({ success: false, data: [] }))
       ]);
 
       if (reqRes.success) {
@@ -80,6 +90,12 @@ export const RequestDetails = () => {
       }
       if (timeRes.success) {
         setTimeline(timeRes.data || []);
+      }
+      if (partsRes.success) {
+        setPartOrders(partsRes.data || []);
+      }
+      if (transRes.success) {
+        setTransportJobs(transRes.data || []);
       }
     } catch (err) {
       setError(err.message || 'Failed to load request details');
@@ -151,16 +167,41 @@ export const RequestDetails = () => {
             <Search size={12} /> Diagnosing Vehicle
           </span>
         );
-      case 'REPAIRING':
+      case 'PART_REQUIRED':
+      case 'PART_ORDERED':
         return (
-          <span className="status-badge" style={{ background: '#ffedd5', color: '#c2410c', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-            <Wrench size={12} /> Repair in Progress
+          <span className="status-badge" style={{ background: '#dbeafe', color: '#1d4ed8', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <Package size={12} /> Spare Part Ordered
+          </span>
+        );
+      case 'PART_DELIVERED':
+        return (
+          <span className="status-badge" style={{ background: '#dcfce7', color: '#15803d', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <Package size={12} /> Part Delivered On-Site
           </span>
         );
       case 'TOWING_REQUIRED':
         return (
           <span className="status-badge" style={{ background: '#fee2e2', color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-            <Truck size={12} /> Towing Required
+            <Truck size={12} /> Towing Requested
+          </span>
+        );
+      case 'TOWING':
+        return (
+          <span className="status-badge" style={{ background: '#e0e7ff', color: '#4338ca', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <Truck size={12} /> Towing in Progress
+          </span>
+        );
+      case 'WORKSHOP':
+        return (
+          <span className="status-badge" style={{ background: '#f3e8ff', color: '#7e22ce', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <Wrench size={12} /> Arrived at Workshop
+          </span>
+        );
+      case 'REPAIRING':
+        return (
+          <span className="status-badge" style={{ background: '#ffedd5', color: '#c2410c', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <Wrench size={12} /> Repair in Progress
           </span>
         );
       case 'COMPLETED':
@@ -328,10 +369,12 @@ export const RequestDetails = () => {
             <MapPin size={20} color="var(--primary)" style={{ marginTop: '2px', flexShrink: 0 }} />
             <div>
               <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>Breakdown Location</div>
-              <div style={{ color: 'var(--text-primary)', marginTop: '0.15rem' }}>{request.location_text}</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                GPS: {request.latitude?.toFixed(5)}, {request.longitude?.toFixed(5)}
-              </div>
+              <div style={{ color: 'var(--text-primary)', marginTop: '0.15rem' }}>{request.location_text || 'Location available'}</div>
+              {request.latitude && request.longitude && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  GPS: {request.latitude.toFixed(5)}, {request.longitude.toFixed(5)}
+                </div>
+              )}
             </div>
           </div>
 
@@ -402,6 +445,124 @@ export const RequestDetails = () => {
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* REPAIR ESTIMATE CARD (If mechanic provided estimate) */}
+      {assignedAssignment && (assignedAssignment.estimated_labor_cost > 0 || assignedAssignment.estimated_parts_cost > 0 || assignedAssignment.estimate_notes) && (
+        <div className="card" style={{ borderColor: '#c084fc', background: '#faf5ff' }}>
+          <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.1rem', color: '#7e22ce' }}>
+              <Wrench size={18} />
+              <span>Diagnostic Repair Estimate</span>
+            </h3>
+            <span style={{ fontWeight: 800, fontSize: '1.05rem', color: '#6b21a8' }}>
+              Total: ₹{(parseFloat(assignedAssignment.estimated_labor_cost) || 0) + (parseFloat(assignedAssignment.estimated_parts_cost) || 0)}
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.875rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+              <span>Estimated Labor:</span>
+              <strong>₹{assignedAssignment.estimated_labor_cost || 0}</strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+              <span>Estimated Parts:</span>
+              <strong>₹{assignedAssignment.estimated_parts_cost || 0}</strong>
+            </div>
+            {assignedAssignment.estimate_notes && (
+              <div style={{ marginTop: '0.35rem', paddingTop: '0.35rem', borderTop: '1px solid #e9d5ff', color: 'var(--text-primary)', fontStyle: 'italic' }}>
+                Note: "{assignedAssignment.estimate_notes}"
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SPARE PART ORDERS CARD (If parts were ordered for this breakdown) */}
+      {partOrders.length > 0 && (
+        <div className="card" style={{ borderColor: '#60a5fa', background: '#eff6ff' }}>
+          <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.1rem', color: '#1d4ed8' }}>
+              <Package size={20} />
+              <span>Spare Part Delivery ({partOrders.length})</span>
+            </h3>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            {partOrders.map(order => (
+              <div key={order.id} style={{ background: 'white', padding: '0.85rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bfdbfe', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                    {order.part_name} <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>(Qty: {order.quantity})</span>
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                    Store: <strong>{order.spare_part_stores?.store_name || 'Partner Auto Store'}</strong> • ₹{order.price}
+                  </div>
+                </div>
+                <span className={`status-badge ${order.status === 'DELIVERED' ? 'status-active' : 'status-pending'}`}>
+                  {order.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TRANSPORT AGENT NETWORK ACTIVITY (If towing, transit, or parts delivery requested) */}
+      {transportJobs.length > 0 && (
+        <div className="card" style={{ borderColor: '#60a5fa', background: '#eff6ff' }}>
+          <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.1rem', color: '#1d4ed8' }}>
+              <Truck size={20} />
+              <span>Transport Agent Network Activity ({transportJobs.length})</span>
+            </h3>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            {transportJobs.map(job => {
+              const isTowingJob = job.type === 'VEHICLE_TOWING' || job.type === 'TOWING';
+              const isPartJob = job.type === 'SPARE_PART_DELIVERY';
+              const isTransferJob = job.type === 'MECHANIC_TRANSFER';
+
+              return (
+                <div key={job.id} style={{ background: 'white', padding: '0.9rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bfdbfe', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                        {isPartJob && '📦 Spare Part Delivery'}
+                        {isTransferJob && '👨🔧 Mechanic Transit'}
+                        {isTowingJob && '🚗 Vehicle Towing & Recovery'}
+                      </span>
+                    </div>
+                    <span className={`status-badge ${job.status === 'COMPLETED' || job.status === 'DELIVERED' ? 'status-active' : 'status-pending'}`}>
+                      {job.status}
+                    </span>
+                  </div>
+
+                  <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                    <div><strong>Pickup:</strong> {job.pickup_location}</div>
+                    <div><strong>Destination:</strong> {job.drop_location}</div>
+                    {job.transport_providers ? (
+                      <div style={{ marginTop: '0.2rem', paddingTop: '0.35rem', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                        <div>
+                          Agent: <strong>{job.transport_providers.provider_name}</strong> • {job.transport_providers.vehicle_type} ({job.transport_providers.vehicle_number || 'N/A'})
+                        </div>
+                        {job.transport_providers.phone && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--primary)', fontWeight: 600 }}>
+                            <Phone size={13} /> {job.transport_providers.phone}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ color: '#d97706', fontSize: '0.8rem', fontStyle: 'italic', marginTop: '0.2rem' }}>
+                        Broadcasting to verified transport agents nearby...
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

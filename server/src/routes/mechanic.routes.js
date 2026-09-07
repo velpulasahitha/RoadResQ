@@ -8,7 +8,8 @@ import {
   getMechanicRequests,
   acceptRequest,
   rejectRequest,
-  updateServiceStatus
+  updateServiceStatus,
+  saveServiceEstimate
 } from '../controllers/mechanic.controller.js';
 import { authenticate, requireRole } from '../middleware/auth.middleware.js';
 
@@ -30,5 +31,7 @@ router.post('/requests/:id/accept', authenticate, requireRole('MECHANIC'), accep
 router.post('/requests/:id/reject', authenticate, requireRole('MECHANIC'), rejectRequest);
 router.patch('/requests/:id/status', authenticate, requireRole('MECHANIC'), updateServiceStatus);
 router.patch('/service/:id/status', authenticate, requireRole('MECHANIC'), updateServiceStatus);
+router.patch('/requests/:id/estimate', authenticate, requireRole('MECHANIC'), saveServiceEstimate);
+router.patch('/service/:id/estimate', authenticate, requireRole('MECHANIC'), saveServiceEstimate);
 
 export default router;

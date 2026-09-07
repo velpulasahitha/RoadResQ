@@ -29,8 +29,10 @@
 - [x] Vehicle profile CRUD (User can save/view/delete vehicles: Bike, Car, SUV, etc.)
 - [x] Browser Geolocation API integration (automatic GPS detection, no manual lat/long)
 - [x] Reverse-geocoding integration (GPS coordinates to readable address via OSM/Nominatim)
+- [x] Human-readable location presentation across all portals (User, Mechanic, Store, Transport) with fallback to "Location available" and raw GPS preserved internally
 - [x] Breakdown request creation form & submission API (`POST /api/v1/requests`)
 - [x] User request history & active request view (`GET /api/v1/requests`, `GET /api/v1/requests/:id`)
+- [x] User Dashboard fix: Resilient `Promise.allSettled` fetching on user auth change and complete null-safety guards on `problem_description`, `location_text`, and `status`
 - [x] Breakdown request cancellation API (`PATCH /api/v1/requests/:id/cancel`)
 
 ### Phase 4: Mechanic Matching & Assignment
@@ -47,36 +49,47 @@
 - [x] Live service timeline (`service_updates`) and status synchronization (`FINDING_MECHANIC` -> `MECHANIC_ASSIGNED` -> `ACCEPTED`)
 
 ### Phase 5: Service Lifecycle & State Machine
-- [x] Backend state machine controller & transition validator (`MECHANIC_ASSIGNED` -> `MECHANIC_ON_THE_WAY` -> `MECHANIC_ARRIVED` -> `DIAGNOSING` -> `REPAIRING` / `TOWING_REQUIRED` -> `COMPLETED`)
-- [x] Mechanic service lifecycle controls on dashboard (Start Journey, Mark Arrived, Start Diagnosis, Start Repair / Towing Required, Complete Service)
+- [x] Backend state machine controller & transition validator (`MECHANIC_ASSIGNED` -> `MECHANIC_ON_THE_WAY` -> `MECHANIC_ARRIVED` -> `DIAGNOSING` -> `REPAIRING` / `PART_REQUIRED` / `TOWING_REQUIRED` -> `COMPLETED`)
+- [x] Human-readable reverse geocoding (OpenStreetMap Nominatim cached service) ensuring mechanics see readable street addresses instead of raw coordinates
+- [x] Mechanic service lifecycle controls on dashboard (Start Journey, Mark Arrived, Start Diagnosis, Repair Possible / Spare Part Required / Towing Required, Complete Service)
+- [x] Diagnostic Repair Estimate widget & API (`PATCH /api/v1/mechanics/requests/:id/estimate`) with labor, parts, notes, and timeline logging
+- [x] Vehicle owner Diagnostic Repair Estimate card (`RequestDetails.jsx`)
 - [x] Strict state machine transition validation & unauthorized mechanic prevention (`PATCH /api/v1/mechanics/requests/:id/status`, `/service/:id/status`)
 - [x] Service updates timeline logging with timestamps and descriptive status messages (`service_updates`)
 - [x] Visual progress indicator / stepper on Vehicle Owner Request Details page (`RequestDetails.jsx`)
 - [x] Service timeline display with auto-refresh mechanism for vehicle owner (`GET /api/v1/requests/:id/timeline`, `updates`)
 
-### Phase 6: Spare Parts Ecosystem
-- [ ] Spare-part store registration & inventory catalog management
-- [ ] Mechanic part search by vehicle type & category
-- [ ] Part order placement & customer approval flow
-- [ ] Store order management (Accept, Prepare, Ready for Pickup/Delivery)
+### Phase 6: Spare Parts & Transport Agent Network Ecosystem
+- [x] Spare-part store registration & inventory catalog management (`spare_part_stores`, `spare_parts`, `StoreDashboard.jsx`)
+- [x] Mechanic part search & catalog discovery by vehicle type & category (`GET /api/v1/spare-parts`)
+- [x] Dynamic store discovery & distance calculation API (`GET /api/v1/spare-parts/stores/available?part_name=...&quantity=...&latitude=...&longitude=...`)
+- [x] Mechanic store selection modal UI: Browse available stores, view stock, brand, unit price, distance, and explicitly select fulfillment store
+- [x] Part order placement by mechanic with verified store linkage, assignment check, notes, and delivery tracking (`POST /api/v1/spare-parts/orders`)
+- [x] Store order management with strict store isolation (`GET /api/v1/spare-parts/orders` scoped strictly by `store_id`)
+- [x] Store order lifecycle status progression (`ORDERED` -> `CONFIRMED` -> `DISPATCHED` -> `DELIVERED`) with service timeline milestone logging
+- [x] Real-time part order visibility on Mechanic Dashboard and Vehicle Owner Request view with resume repair capability on `PART_DELIVERED`
+- [x] Multi-capability Transport Agent profile configuration (`SPARE_PART_DELIVERY`, `MECHANIC_TRANSFER`, `VEHICLE_TOWING`) with online availability & destination route matching
+- [x] Live GPS coordinate updates via browser Geolocation API (`PATCH /api/v1/transport/location`)
+- [x] Multi-factor transport matching & ranking algorithm (Capability check + Proximity score + Direction bonus + Rating + Completed trips)
+- [x] Atomic transport request acceptance flow preventing race conditions (`POST /api/v1/transport/requests/:id/accept` with HTTP 409 Conflict handling)
+- [x] Auto-generation of `SPARE_PART_DELIVERY` transport requests on part order dispatch (`POST /api/v1/transport/spare-part-delivery`)
+- [x] On-demand `MECHANIC_TRANSFER` transport requests (`POST /api/v1/transport/mechanic-transfer`)
+- [x] Vehicle recovery & towing requests (`POST /api/v1/transport/towing`)
+- [x] Multi-lifecycle transport state machine transitions (`ACCEPTED` -> `ON_THE_WAY` -> `PICKED_UP` -> `IN_TRANSIT` -> `DELIVERED` / `TOWING` -> `WORKSHOP`)
+- [x] Integration with `service_updates` timeline and seamless transition back to garage repair (`WORKSHOP` -> `REPAIRING` -> `COMPLETED`)
+- [x] Responsive Transport Dashboard (`TransportDashboard.jsx`) with live GPS capture, capabilities selector, route preference, categorized request feeds, and progressive lifecycle action buttons
 
-### Phase 7: Transportation & Vehicle Towing
-- [ ] Transport provider registration (Vehicle Type: Tow Truck, Van, Delivery Bike)
-- [ ] Mechanic / User recovery request when repair is impossible on-site
-- [ ] Towing request matching & provider acceptance flow
-- [ ] Towing status updates (Pickup -> En Route -> Delivered to Workshop)
-
-### Phase 8: Completion, Invoicing & Ratings
+### Phase 7: Completion, Invoicing & Ratings
 - [ ] Service summary & simulated payment/invoice generation
 - [ ] User rating and review submission for mechanics/providers
 - [ ] Update mechanic average rating & stats
 
-### Phase 9: Admin Dashboard
+### Phase 8: Admin Dashboard
 - [ ] Admin provider verification (Mechanics, Stores, Transport Providers)
 - [ ] User and provider management (block/unblock, view status)
 - [ ] Platform activity overview & key metrics
 
-### Phase 10: Testing, Polish & Demo Flow Verification
+### Phase 9: Testing, Polish & Demo Flow Verification
 - [ ] End-to-end demo flow testing: Owner Request (GPS) -> Mechanic Match -> Accept -> Diagnose -> Part/Tow -> Complete -> Invoice -> Rating
 - [ ] Responsive UI/UX polish (dark mode/glassmorphism aesthetics, loading states, error boundaries)
 - [ ] Final demo preparation

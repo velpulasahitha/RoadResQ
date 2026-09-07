@@ -166,6 +166,8 @@ export const reverseGeocode = async (latitude, longitude, fallbackHint = '') => 
     console.warn('Reverse geocode note:', err.message);
   }
 
-  if (fallbackHint) return fallbackHint;
-  return `GPS Location: ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+  if (fallbackHint && fallbackHint !== 'Detected Location' && !fallbackHint.includes('Coordinates:') && !fallbackHint.includes('GPS Location:')) {
+    return fallbackHint;
+  }
+  return 'Location available';
 };

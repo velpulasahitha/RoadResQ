@@ -312,16 +312,16 @@ export const getMechanicRequests = async (req, res, next) => {
       });
     }
 
-    // Fetch assignments for this mechanic with related breakdown request, vehicle, and customer profile
+    // Fetch assignments for this mechanic with related breakdown request, vehicle, customer profile, spare part orders, and transport requests
     const { data: assignments, error: assignErr } = await db
       .from('service_assignments')
-      .select('*, breakdown_requests(*, vehicle_profiles(*), users(*))')
+      .select('*, breakdown_requests(*, vehicle_profiles(*), users(*), spare_part_orders(*, spare_part_stores(id, store_name, address, phone)), transport_requests(*, transport_providers(provider_name, vehicle_type, vehicle_number, phone, rating)))')
       .eq('mechanic_id', mech.id)
       .order('created_at', { ascending: false });
 
     if (assignErr) throw assignErr;
 
-    // Normalize response payload to ensure consistent customer and vehicle data
+    // Normalize response payload to ensure consistent customer, vehicle, location, and estimate data
     const formattedAssignments = (assignments || []).map(assignment => {
       const reqData = assignment.breakdown_requests || {};
       const vehicle = reqData.vehicle_profiles || null;
@@ -330,10 +330,22 @@ export const getMechanicRequests = async (req, res, next) => {
       const customerName = customer?.name || reqData.username || 'Customer';
       const customerUsername = reqData.username || customer?.name || 'Customer';
 
+      // Ensure a readable location display text
+      let displayLocation = reqData.location_text;
+      if (!displayLocation || displayLocation === 'Detected Location' || displayLocation.includes('Coordinates:') || displayLocation.includes('Location near')) {
+        displayLocation = reqData.location_text && !reqData.location_text.includes('Coordinates:') && !reqData.location_text.includes('Location near')
+          ? reqData.location_text
+          : 'Location available';
+      }
+
       return {
         ...assignment,
+        estimated_labor_cost: assignment.estimated_labor_cost || 0,
+        estimated_parts_cost: assignment.estimated_parts_cost || 0,
+        estimate_notes: assignment.estimate_notes || '',
         breakdown_requests: {
           ...reqData,
+          location_text: displayLocation,
           customer_name: customerName,
           customer_username: customerUsername,
           customer_phone: customer?.phone || 'N/A',
@@ -348,7 +360,9 @@ export const getMechanicRequests = async (req, res, next) => {
           vehicle_type: vehicle?.vehicle_type || 'Vehicle',
           vehicle_brand: vehicle?.brand || 'N/A',
           vehicle_model: vehicle?.model || 'N/A',
-          vehicle_registration_number: vehicle?.registration_number || 'N/A'
+          vehicle_registration_number: vehicle?.registration_number || 'N/A',
+          spare_part_orders: reqData.spare_part_orders || [],
+          transport_requests: reqData.transport_requests || []
         }
       };
     });
@@ -505,15 +519,21 @@ export const rejectRequest = async (req, res, next) => {
   }
 };
 
-// State transition rules for Phase 5 Service Lifecycle
+// State transition rules for Service Lifecycle
 const VALID_TRANSITIONS = {
-  ASSIGNED: ['MECHANIC_ON_THE_WAY'],
+  ASSIGNED: ['ACCEPTED', 'MECHANIC_ON_THE_WAY'],
   ACCEPTED: ['MECHANIC_ON_THE_WAY'],
   MECHANIC_ACCEPTED: ['MECHANIC_ON_THE_WAY'],
-  MECHANIC_ASSIGNED: ['MECHANIC_ON_THE_WAY'],
+  MECHANIC_ASSIGNED: ['ACCEPTED', 'MECHANIC_ON_THE_WAY'],
   MECHANIC_ON_THE_WAY: ['MECHANIC_ARRIVED'],
   MECHANIC_ARRIVED: ['DIAGNOSING'],
-  DIAGNOSING: ['REPAIRING', 'TOWING_REQUIRED'],
+  DIAGNOSING: ['REPAIRING', 'PART_REQUIRED', 'PART_ORDERED', 'TOWING_REQUIRED'],
+  PART_REQUIRED: ['PART_ORDERED', 'PART_DELIVERED', 'REPAIRING'],
+  PART_ORDERED: ['PART_DELIVERED', 'REPAIRING'],
+  PART_DELIVERED: ['REPAIRING'],
+  TOWING_REQUIRED: ['TOWING', 'WORKSHOP'],
+  TOWING: ['WORKSHOP'],
+  WORKSHOP: ['REPAIRING', 'COMPLETED'],
   REPAIRING: ['COMPLETED']
 };
 
@@ -521,8 +541,13 @@ const DEFAULT_STATUS_MESSAGES = {
   MECHANIC_ON_THE_WAY: 'Mechanic is on the way to your breakdown location.',
   MECHANIC_ARRIVED: 'Mechanic has arrived at your breakdown location.',
   DIAGNOSING: 'Mechanic has started vehicle diagnosis and inspection.',
-  REPAIRING: 'Mechanic has started roadside repairs.',
-  TOWING_REQUIRED: 'On-site repair is not possible. Towing assistance is required.',
+  PART_REQUIRED: 'Spare part required for repair. Order placed with partner store.',
+  PART_ORDERED: 'Spare part order confirmed and in preparation.',
+  PART_DELIVERED: 'Spare parts delivered on-site. Ready to resume vehicle repair.',
+  TOWING_REQUIRED: 'On-site repair is not possible. Towing assistance requested.',
+  TOWING: 'Vehicle is currently being towed to the service workshop.',
+  WORKSHOP: 'Vehicle arrived at the workshop. Ready to proceed with garage repair.',
+  REPAIRING: 'Mechanic has started active repairs.',
   COMPLETED: 'Vehicle repairs completed successfully. Roadside assistance finished.'
 };
 
@@ -531,7 +556,13 @@ export const updateServiceStatus = async (req, res, next) => {
     const db = req.supabase || supabase;
     const userId = req.user.id;
     const { id: assignmentOrRequestId } = req.params;
-    const { status: targetStatus, message: customMessage } = req.body;
+    const {
+      status: targetStatus,
+      message: customMessage,
+      estimated_labor_cost,
+      estimated_parts_cost,
+      estimate_notes
+    } = req.body;
 
     if (!targetStatus) {
       return res.status(400).json({
@@ -598,6 +629,15 @@ export const updateServiceStatus = async (req, res, next) => {
     if (targetStatus === 'COMPLETED') {
       assignmentUpdates.completed_at = new Date().toISOString();
     }
+    if (estimated_labor_cost !== undefined) {
+      assignmentUpdates.estimated_labor_cost = parseFloat(estimated_labor_cost) || 0;
+    }
+    if (estimated_parts_cost !== undefined) {
+      assignmentUpdates.estimated_parts_cost = parseFloat(estimated_parts_cost) || 0;
+    }
+    if (estimate_notes !== undefined) {
+      assignmentUpdates.estimate_notes = estimate_notes;
+    }
 
     const { data: updatedAssignment, error: updateAssignErr } = await db
       .from('service_assignments')
@@ -651,3 +691,79 @@ export const updateServiceStatus = async (req, res, next) => {
     next(error);
   }
 };
+
+export const saveServiceEstimate = async (req, res, next) => {
+  try {
+    const db = req.supabase || supabase;
+    const userId = req.user.id;
+    const { id: assignmentOrRequestId } = req.params;
+    const { estimated_labor_cost, estimated_parts_cost, estimate_notes } = req.body;
+
+    // 1. Identify mechanic
+    const { data: mech, error: mechErr } = await db
+      .from('mechanics')
+      .select('id, workshop_name')
+      .eq('user_id', userId)
+      .single();
+
+    if (mechErr || !mech) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only registered mechanics can update repair estimates.'
+      });
+    }
+
+    // 2. Find service assignment
+    const { data: assignment, error: assignErr } = await db
+      .from('service_assignments')
+      .select('*, breakdown_requests(*)')
+      .or(`id.eq.${assignmentOrRequestId},request_id.eq.${assignmentOrRequestId}`)
+      .eq('mechanic_id', mech.id)
+      .single();
+
+    if (assignErr || !assignment) {
+      return res.status(404).json({
+        success: false,
+        message: 'Service assignment not found or not assigned to this mechanic.'
+      });
+    }
+
+    const laborCost = parseFloat(estimated_labor_cost) || 0;
+    const partsCost = parseFloat(estimated_parts_cost) || 0;
+    const notes = estimate_notes || '';
+
+    const { data: updatedAssignment, error: updateErr } = await db
+      .from('service_assignments')
+      .update({
+        estimated_labor_cost: laborCost,
+        estimated_parts_cost: partsCost,
+        estimate_notes: notes,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', assignment.id)
+      .select()
+      .single();
+
+    if (updateErr) throw updateErr;
+
+    // Log estimate to timeline
+    const totalEstimate = laborCost + partsCost;
+    const timelineMsg = `Mechanic provided repair estimate: ₹${totalEstimate} (Labor: ₹${laborCost}, Parts: ₹${partsCost})${notes ? ` - ${notes}` : ''}`;
+
+    await db.from('service_updates').insert({
+      request_id: assignment.request_id,
+      updated_by: userId,
+      status: 'ESTIMATE_PROVIDED',
+      message: timelineMsg
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Repair estimate saved successfully.',
+      data: updatedAssignment
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
