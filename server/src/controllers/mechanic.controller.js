@@ -164,7 +164,7 @@ export const updateAvailability = async (req, res, next) => {
   try {
     const db = req.supabase || supabase;
     const userId = req.user.id;
-    const { availability } = req.body;
+    const availability = req.body.availability !== undefined ? req.body.availability : req.body.is_available;
 
     if (typeof availability !== 'boolean') {
       return res.status(400).json({
@@ -315,7 +315,7 @@ export const getMechanicRequests = async (req, res, next) => {
     // Fetch assignments for this mechanic with related breakdown request, vehicle, customer profile, spare part orders, and transport requests
     const { data: assignments, error: assignErr } = await db
       .from('service_assignments')
-      .select('*, breakdown_requests(*, vehicle_profiles(*), users(*), spare_part_orders(*, spare_part_stores(id, store_name, address, phone)), transport_requests(*, transport_providers(provider_name, vehicle_type, vehicle_number, phone, rating)))')
+      .select('*, breakdown_requests(*, vehicle_profiles(*), users(*), spare_part_orders(*, spare_parts(*), spare_part_stores(id, store_name, address, phone)), transport_requests(*, transport_providers(provider_name, vehicle_type, vehicle_number, phone, rating)))')
       .eq('mechanic_id', mech.id)
       .order('created_at', { ascending: false });
 
@@ -521,12 +521,14 @@ export const rejectRequest = async (req, res, next) => {
 
 // State transition rules for Service Lifecycle
 const VALID_TRANSITIONS = {
-  ASSIGNED: ['ACCEPTED', 'MECHANIC_ON_THE_WAY'],
-  ACCEPTED: ['MECHANIC_ON_THE_WAY'],
-  MECHANIC_ACCEPTED: ['MECHANIC_ON_THE_WAY'],
-  MECHANIC_ASSIGNED: ['ACCEPTED', 'MECHANIC_ON_THE_WAY'],
-  MECHANIC_ON_THE_WAY: ['MECHANIC_ARRIVED'],
-  MECHANIC_ARRIVED: ['DIAGNOSING'],
+  ASSIGNED: ['ACCEPTED', 'MECHANIC_ON_THE_WAY', 'NAVIGATING'],
+  ACCEPTED: ['MECHANIC_ON_THE_WAY', 'NAVIGATING', 'MECHANIC_ARRIVED', 'ARRIVED'],
+  MECHANIC_ACCEPTED: ['MECHANIC_ON_THE_WAY', 'NAVIGATING', 'MECHANIC_ARRIVED', 'ARRIVED'],
+  MECHANIC_ASSIGNED: ['ACCEPTED', 'MECHANIC_ON_THE_WAY', 'NAVIGATING', 'MECHANIC_ARRIVED', 'ARRIVED'],
+  MECHANIC_ON_THE_WAY: ['MECHANIC_ARRIVED', 'ARRIVED'],
+  NAVIGATING: ['MECHANIC_ARRIVED', 'ARRIVED'],
+  MECHANIC_ARRIVED: ['DIAGNOSING', 'REPAIRING', 'PART_REQUIRED', 'PART_ORDERED', 'TOWING_REQUIRED'],
+  ARRIVED: ['DIAGNOSING', 'REPAIRING', 'PART_REQUIRED', 'PART_ORDERED', 'TOWING_REQUIRED'],
   DIAGNOSING: ['REPAIRING', 'PART_REQUIRED', 'PART_ORDERED', 'TOWING_REQUIRED'],
   PART_REQUIRED: ['PART_ORDERED', 'PART_DELIVERED', 'REPAIRING'],
   PART_ORDERED: ['PART_DELIVERED', 'REPAIRING'],
@@ -539,7 +541,9 @@ const VALID_TRANSITIONS = {
 
 const DEFAULT_STATUS_MESSAGES = {
   MECHANIC_ON_THE_WAY: 'Mechanic is on the way to your breakdown location.',
+  NAVIGATING: 'Mechanic is on the way to your breakdown location.',
   MECHANIC_ARRIVED: 'Mechanic has arrived at your breakdown location.',
+  ARRIVED: 'Mechanic has arrived at your breakdown location.',
   DIAGNOSING: 'Mechanic has started vehicle diagnosis and inspection.',
   PART_REQUIRED: 'Spare part required for repair. Order placed with partner store.',
   PART_ORDERED: 'Spare part order confirmed and in preparation.',
@@ -557,19 +561,23 @@ export const updateServiceStatus = async (req, res, next) => {
     const userId = req.user.id;
     const { id: assignmentOrRequestId } = req.params;
     const {
-      status: targetStatus,
+      status: rawTargetStatus,
       message: customMessage,
       estimated_labor_cost,
       estimated_parts_cost,
       estimate_notes
     } = req.body;
 
-    if (!targetStatus) {
+    if (!rawTargetStatus) {
       return res.status(400).json({
         success: false,
         message: 'Status field is required.'
       });
     }
+
+    let targetStatus = rawTargetStatus.toUpperCase();
+    if (targetStatus === 'NAVIGATING' || targetStatus === 'ON_THE_WAY') targetStatus = 'MECHANIC_ON_THE_WAY';
+    if (targetStatus === 'ARRIVED') targetStatus = 'MECHANIC_ARRIVED';
 
     // 1. Identify mechanic
     const { data: mech, error: mechErr } = await db

@@ -106,7 +106,7 @@ export const getRequestById = async (req, res, next) => {
 
     const { data: breakdownRequest, error } = await db
       .from('breakdown_requests')
-      .select('*, vehicle_profiles(*), service_assignments(*, mechanics(*)), service_updates(*), spare_part_orders(*, spare_part_stores(*))')
+      .select('*, vehicle_profiles(*), service_assignments(*, mechanics(*)), service_updates(*), spare_part_orders(*, spare_parts(*), spare_part_stores(*)), transport_requests(*, transport_providers(*))')
       .eq('id', id)
       .single();
 

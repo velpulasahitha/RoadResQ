@@ -490,21 +490,55 @@ export const RequestDetails = () => {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            {partOrders.map(order => (
-              <div key={order.id} style={{ background: 'white', padding: '0.85rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bfdbfe', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                    {order.part_name} <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>(Qty: {order.quantity})</span>
+            {partOrders.map(order => {
+              const unitPrice = order.spare_parts?.price || (order.quantity > 0 ? (order.price / order.quantity) : order.price);
+              const sku = order.spare_parts?.sku_number || order.spare_parts?.part_number || '';
+              const store = order.spare_part_stores || {};
+
+              return (
+                <div key={order.id} style={{ background: 'white', padding: '0.9rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #bfdbfe', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                        {order.part_name} <span style={{ color: 'var(--primary)', fontWeight: 700 }}>(×{order.quantity})</span>
+                      </div>
+                      {sku && (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                          SKU: <strong>{sku}</strong>
+                        </div>
+                      )}
+                    </div>
+                    <span className={`status-badge ${order.status === 'DELIVERED' ? 'status-active' : order.status === 'DISPATCHED' ? 'status-in-progress' : 'status-pending'}`}>
+                      {order.status === 'DISPATCHED' ? 'DISPATCHED / IN TRANSIT' : `ORDER ${order.status}`}
+                    </span>
                   </div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                    Store: <strong>{order.spare_part_stores?.store_name || 'Partner Auto Store'}</strong> • ₹{order.price}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.5rem', background: '#f8fafc', padding: '0.5rem 0.75rem', borderRadius: '4px', fontSize: '0.8rem' }}>
+                    <div>
+                      <span style={{ color: 'var(--text-secondary)' }}>Store:</span> <strong>{store.store_name || 'Partner Auto Store'}</strong>
+                      {store.address && (
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '2px' }}>
+                          📍 {store.address}
+                        </div>
+                      )}
+                      {store.phone && (
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                          📞 {store.phone}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <div style={{ color: 'var(--text-secondary)' }}>
+                        Unit Price: <strong>₹{unitPrice}</strong>
+                      </div>
+                      <div style={{ color: 'var(--text-primary)', fontWeight: 700, marginTop: '2px' }}>
+                        Total: ₹{order.price}
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <span className={`status-badge ${order.status === 'DELIVERED' ? 'status-active' : 'status-pending'}`}>
-                  {order.status}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

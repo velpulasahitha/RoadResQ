@@ -61,23 +61,30 @@
 
 ### Phase 6: Spare Parts & Transport Agent Network Ecosystem
 - [x] Spare-part store registration & inventory catalog management (`spare_part_stores`, `spare_parts`, `StoreDashboard.jsx`)
+- [x] Dedicated `store_inventory` multi-store relational architecture allowing independent stock counts, unit pricing, and availability per store without product duplication
+- [x] Store Inventory Dashboard: Real-time inventory metrics (Total, In Stock, Low Stock, Out of Stock), catalog search & filtering, "Add Part to Inventory" modal, "Edit Stock & Price" modal, availability toggle, and item removal (`GET/POST/PATCH/DELETE /api/v1/spare-parts/inventory`)
+- [x] Intelligent Store Suggestion Ranking Engine: Real-time multi-factor scoring (Stock Sufficiency + Haversine Proximity + Price Competitiveness + Verified Status) with recommendation badges (`"Best match"`, `"Nearest"`, `"Lowest price"`, `"Insufficient stock"`)
+- [x] Mechanic Store Discovery UI: Dynamic product & SKU search, interactive quantity counters (auto-recalculating stock sufficiency and totals), real-time stock availability indicators, non-selectable state with warnings for insufficient stock, and order confirmation review (`MechanicDashboard.jsx`)
+- [x] Server-Side Stock Integrity: Atomic stock decrement on order placement, negative stock prevention, and HTTP 400 rejection for over-ordering (`POST /api/v1/spare-parts/orders`)
 - [x] Mechanic part search & catalog discovery by vehicle type & category (`GET /api/v1/spare-parts`)
 - [x] Dynamic store discovery & distance calculation API (`GET /api/v1/spare-parts/stores/available?part_name=...&quantity=...&latitude=...&longitude=...`)
-- [x] Mechanic store selection modal UI: Browse available stores, view stock, brand, unit price, distance, and explicitly select fulfillment store
-- [x] Part order placement by mechanic with verified store linkage, assignment check, notes, and delivery tracking (`POST /api/v1/spare-parts/orders`)
 - [x] Store order management with strict store isolation (`GET /api/v1/spare-parts/orders` scoped strictly by `store_id`)
-- [x] Store order lifecycle status progression (`ORDERED` -> `CONFIRMED` -> `DISPATCHED` -> `DELIVERED`) with service timeline milestone logging
+- [x] Store order detailed view: Mechanic details (name, workshop, contact, readable address), item specs (name, quantity, SKU, unit price, total price), and delivery addresses
+- [x] Store order lifecycle: Store Accept (`ACCEPTED`) and Dispatch-with-Transport modal creating live courier delivery task (`POST /api/v1/spare-parts/orders/:id/dispatch`)
+- [x] Store order lifecycle status progression (`ORDERED` -> `ACCEPTED` -> `DISPATCHED` -> `DELIVERED`) with service timeline milestone logging
 - [x] Real-time part order visibility on Mechanic Dashboard and Vehicle Owner Request view with resume repair capability on `PART_DELIVERED`
 - [x] Multi-capability Transport Agent profile configuration (`SPARE_PART_DELIVERY`, `MECHANIC_TRANSFER`, `VEHICLE_TOWING`) with online availability & destination route matching
 - [x] Live GPS coordinate updates via browser Geolocation API (`PATCH /api/v1/transport/location`)
 - [x] Multi-factor transport matching & ranking algorithm (Capability check + Proximity score + Direction bonus + Rating + Completed trips)
 - [x] Atomic transport request acceptance flow preventing race conditions (`POST /api/v1/transport/requests/:id/accept` with HTTP 409 Conflict handling)
 - [x] Auto-generation of `SPARE_PART_DELIVERY` transport requests on part order dispatch (`POST /api/v1/transport/spare-part-delivery`)
+- [x] Transport Agent available jobs feed: Rich job cards displaying Product Name × Quantity, Order ID, Store Pickup Address, Destination Address, and Estimated Earnings
 - [x] On-demand `MECHANIC_TRANSFER` transport requests (`POST /api/v1/transport/mechanic-transfer`)
 - [x] Vehicle recovery & towing requests (`POST /api/v1/transport/towing`)
-- [x] Multi-lifecycle transport state machine transitions (`ACCEPTED` -> `ON_THE_WAY` -> `PICKED_UP` -> `IN_TRANSIT` -> `DELIVERED` / `TOWING` -> `WORKSHOP`)
+- [x] Multi-lifecycle transport state machine transitions (`ACCEPTED` -> `ARRIVING_PICKUP` -> `PICKED_UP` -> `IN_TRANSIT` -> `DELIVERED` / `TOWING` -> `WORKSHOP`)
 - [x] Integration with `service_updates` timeline and seamless transition back to garage repair (`WORKSHOP` -> `REPAIRING` -> `COMPLETED`)
 - [x] Responsive Transport Dashboard (`TransportDashboard.jsx`) with live GPS capture, capabilities selector, route preference, categorized request feeds, and progressive lifecycle action buttons
+- [x] Comprehensive automated E2E integration verification covering inventory management, store suggestions, stock decrement, over-order prevention, store dispatch, transport delivery, and mechanic completion
 
 ### Phase 7: Completion, Invoicing & Ratings
 - [ ] Service summary & simulated payment/invoice generation

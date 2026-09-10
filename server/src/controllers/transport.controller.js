@@ -585,14 +585,17 @@ export const getTransportRequests = async (req, res, next) => {
       .select(`
         *,
         transport_providers (id, provider_name, vehicle_type, vehicle_number, phone, rating),
-        mechanics (id, workshop_name, workshop_address, phone),
+        mechanics (id, workshop_name, workshop_address, phone, users(id, name, phone)),
         spare_part_orders (
           id,
           part_name,
           quantity,
           price,
           status,
-          spare_part_stores (id, store_name, address, phone, latitude, longitude)
+          notes,
+          spare_parts (id, name, brand, price, vehicle_type),
+          spare_part_stores (id, store_name, address, phone, latitude, longitude),
+          mechanics (id, workshop_name, workshop_address, phone, users(id, name, phone))
         ),
         breakdown_requests (
           id,
@@ -670,13 +673,23 @@ export const getTransportRequests = async (req, res, next) => {
           ? parseFloat(reqItem.estimated_earning)
           : estimateEarnings(normalized, distanceKm);
 
+        const partOrder = reqItem.spare_part_orders || null;
+        const partCatalog = partOrder?.spare_parts || null;
+        const partStore = partOrder?.spare_part_stores || null;
+
         return {
           ...reqItem,
           type: normalized,
           distance_km: distanceKm,
           estimated_earning: estEarning,
           ranking_score: Math.round(totalRankingScore),
-          is_assigned_to_me: isAssignedToMe
+          is_assigned_to_me: isAssignedToMe,
+          product_name: partOrder?.part_name || partCatalog?.name || null,
+          product_quantity: partOrder?.quantity || 1,
+          product_price: partOrder?.price || partCatalog?.price || 0,
+          store_name: partStore?.store_name || null,
+          store_address: partStore?.address || null,
+          store_phone: partStore?.phone || null
         };
       });
 

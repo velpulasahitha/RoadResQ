@@ -17,6 +17,7 @@ router.post('/', createRequest);
 router.get('/', getRequests);
 router.get('/:id', getRequestById);
 router.post('/:id/assign', assignMechanic);
+router.post('/:id/match', assignMechanic);
 router.get('/:id/timeline', getRequestTimeline);
 router.get('/:id/updates', getRequestTimeline);
 router.patch('/:id/cancel', cancelRequest);

@@ -6,6 +6,9 @@ const router = express.Router();
 
 router.use(authenticate);
 
+router.get('/', getVehicles);
+router.post('/', addVehicle);
+router.delete('/:id', deleteVehicle);
 router.get('/vehicles', getVehicles);
 router.post('/vehicles', addVehicle);
 router.delete('/vehicles/:id', deleteVehicle);

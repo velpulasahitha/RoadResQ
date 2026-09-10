@@ -662,28 +662,35 @@ export const TransportDashboard = () => {
               const reqData = job.breakdown_requests || {};
               const vehicle = reqData.vehicle_profiles || {};
               const partOrder = job.spare_part_orders || {};
+              const partStore = partOrder.spare_part_stores || {};
+              const mech = job.mechanics || partOrder.mechanics || {};
+              const isSparePart = job.type === 'SPARE_PART_DELIVERY';
+              const partName = partOrder.part_name || job.notes?.replace('Part: ', '').split(' (Qty')[0] || 'Spare Part';
+              const partQty = partOrder.quantity || 1;
+              const partPrice = parseFloat(partOrder.price || 0) * partQty;
 
               return (
                 <div
                   key={job.id}
                   style={{
-                    padding: '1.15rem',
+                    padding: '1.25rem',
                     border: '1.5px solid var(--accent)',
                     borderRadius: 'var(--radius-md)',
                     background: 'var(--bg-card)',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '0.85rem',
+                    gap: '1rem',
                     boxShadow: '0 2px 8px rgba(0,0,0,0.04)'
                   }}
                 >
-                  {/* Card Header */}
+                  {/* Card Header: Type Badge, Order / Job ID, Distance, Earnings */}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       {getJobBadge(job.type)}
                       <span style={{ fontWeight: 800, fontSize: '1.05rem' }}>
-                        Job #{job.id.slice(0, 8).toUpperCase()}
+                        {isSparePart && partOrder.id ? `Order #${partOrder.id.slice(0, 8).toUpperCase()}` : `Job #${job.id.slice(0, 8).toUpperCase()}`}
                       </span>
+                      <span className="status-badge status-pending">OPEN</span>
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -692,42 +699,71 @@ export const TransportDashboard = () => {
                           📍 {job.distance_km} km away
                         </span>
                       )}
-                      <span style={{ fontWeight: 800, fontSize: '1.1rem', color: '#16a34a' }}>
-                        ₹{job.estimated_earning || 120}
-                      </span>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', display: 'block' }}>
+                          Est. Earnings
+                        </span>
+                        <span style={{ fontWeight: 800, fontSize: '1.15rem', color: '#16a34a' }}>
+                          ₹{job.estimated_earning || 120}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
+                  {/* Product Details Section (For Spare Part Delivery) */}
+                  {isSparePart && (
+                    <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <Package size={18} color="var(--primary)" />
+                        <div>
+                          <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                            Product: {partName} <span style={{ color: 'var(--primary)' }}>× {partQty}</span>
+                          </div>
+                          {partStore.store_name && (
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                              Store: <strong>{partStore.store_name}</strong>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {partPrice > 0 && (
+                        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                          Order Value: <strong style={{ color: 'var(--text-primary)' }}>₹{partPrice.toLocaleString()}</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Route: Pickup -> Destination */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', background: 'var(--bg-subtle)', padding: '0.8rem', borderRadius: 'var(--radius-sm)' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', background: 'var(--bg-subtle)', padding: '0.85rem', borderRadius: 'var(--radius-sm)' }}>
                     <div>
                       <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-                        📍 Pickup
+                        📍 Pickup Location
                       </div>
-                      <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.875rem', marginTop: '2px' }}>
                         {job.pickup_location || 'Location available'}
                       </div>
                     </div>
                     <div>
                       <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-                        🏁 Destination
+                        🏁 Deliver To
                       </div>
-                      <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.875rem', marginTop: '2px' }}>
                         {job.drop_location || 'Location available'}
                       </div>
+                      {mech.workshop_name && (
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                          Recipient: {mech.workshop_name}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* Context preview */}
-                  {job.type === 'SPARE_PART_DELIVERY' && (
-                    <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                      📦 <strong>Part Item:</strong> {partOrder.part_name || job.notes} (Qty: {partOrder.quantity || 1})
-                    </div>
-                  )}
-
+                  {/* Vehicle Context Preview for Towing */}
                   {job.type === 'VEHICLE_TOWING' && vehicle.brand && (
-                    <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                      🚗 <strong>Vehicle:</strong> {vehicle.brand} {vehicle.model} ({vehicle.registration_number})
+                    <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', background: '#fef2f2', padding: '0.5rem 0.75rem', borderRadius: '4px', border: '1px solid #fecaca' }}>
+                      🚗 <strong>Vehicle to Recover:</strong> {vehicle.brand} {vehicle.model} ({vehicle.registration_number}) — {vehicle.vehicle_type}
                     </div>
                   )}
 
@@ -737,9 +773,9 @@ export const TransportDashboard = () => {
                       onClick={() => handleAcceptRequest(job.id)}
                       disabled={isActing}
                       className="btn btn-primary btn-sm"
-                      style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, padding: '0.45rem 1.1rem' }}
+                      style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, padding: '0.5rem 1.25rem' }}
                     >
-                      <CheckCircle2 size={15} />
+                      <CheckCircle2 size={16} />
                       <span>{isActing ? 'Accepting...' : 'Accept Job'}</span>
                     </button>
                   </div>

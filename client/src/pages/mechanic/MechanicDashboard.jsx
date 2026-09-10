@@ -23,7 +23,10 @@ import {
   ArrowRight,
   Package,
   Store,
-  Check
+  Check,
+  Tag,
+  AlertTriangle,
+  Info
 } from 'lucide-react';
 
 export const MechanicDashboard = () => {
@@ -127,7 +130,16 @@ export const MechanicDashboard = () => {
       }
       const res = await api.get(`/spare-parts/stores/available?${params.toString()}`);
       if (res.success) {
-        setAvailableStores(res.data || []);
+        const stores = res.data || [];
+        setAvailableStores(stores);
+
+        // If previously selected store is no longer selectable with the updated quantity, reset selection
+        if (partOrderForm.store_id) {
+          const matched = stores.find(s => s.store_id === partOrderForm.store_id);
+          if (matched && !matched.is_selectable) {
+            setPartOrderForm(prev => ({ ...prev, store_id: '', store_name: '' }));
+          }
+        }
       }
     } catch (err) {
       console.error('Error fetching available stores:', err);
@@ -141,9 +153,12 @@ export const MechanicDashboard = () => {
       request_id: requestId,
       part_id: '',
       part_name: '',
+      part_number: '',
+      brand: '',
       quantity: 1,
       price: 0,
       store_id: '',
+      store_name: '',
       notes: ''
     });
     setAvailableStores([]);
@@ -154,7 +169,7 @@ export const MechanicDashboard = () => {
   const handleSelectCatalogPart = (e) => {
     const selectedId = e.target.value;
     if (!selectedId) {
-      setPartOrderForm(prev => ({ ...prev, part_id: '', part_name: '', price: 0, store_id: '' }));
+      setPartOrderForm(prev => ({ ...prev, part_id: '', part_name: '', part_number: '', brand: '', price: 0, store_id: '', store_name: '' }));
       fetchAvailableStores('', '', partOrderForm.quantity);
       return;
     }
@@ -164,8 +179,11 @@ export const MechanicDashboard = () => {
         ...prev,
         part_id: part.id,
         part_name: part.name,
+        part_number: part.part_number || part.sku_number || '',
+        brand: part.brand || '',
         price: parseFloat(part.price) || 0,
-        store_id: ''
+        store_id: '',
+        store_name: ''
       }));
       fetchAvailableStores(part.id, part.name, partOrderForm.quantity);
     }
@@ -176,7 +194,8 @@ export const MechanicDashboard = () => {
       ...prev,
       part_name: nameVal,
       part_id: '',
-      store_id: ''
+      store_id: '',
+      store_name: ''
     }));
   };
 
@@ -185,12 +204,19 @@ export const MechanicDashboard = () => {
   };
 
   const handleSelectStore = (store) => {
+    if (!store.is_selectable) {
+      alert(`Cannot select ${store.store_name}: Insufficient stock. Store only has ${store.stock_quantity} units available.`);
+      return;
+    }
     setPartOrderForm(prev => ({
       ...prev,
       store_id: store.store_id,
-      price: store.price > 0 ? store.price : prev.price,
+      store_name: store.store_name,
+      price: store.unit_price || store.price || prev.price,
       part_id: store.part_id || prev.part_id,
-      part_name: store.part_name || prev.part_name
+      part_name: store.part_name || prev.part_name,
+      part_number: store.part_number || store.sku_number || prev.part_number,
+      brand: store.brand || prev.brand
     }));
   };
 
@@ -201,7 +227,7 @@ export const MechanicDashboard = () => {
       return;
     }
     if (!partOrderForm.store_id) {
-      alert('Please select an available store from the list below to fulfill your order.');
+      alert('Please select an available store with sufficient stock from the recommendations below.');
       return;
     }
     setActionLoadingId(partOrderForm.request_id);
@@ -210,7 +236,7 @@ export const MechanicDashboard = () => {
       if (res.success) {
         setShowPartModal(false);
         const selectedStore = availableStores.find(s => s.store_id === partOrderForm.store_id);
-        setStatusMessage(`Spare part ordered: ${partOrderForm.part_name} from ${selectedStore?.store_name || 'Store'}. Dispatched to partner store.`);
+        setStatusMessage(`Spare part ordered: ${partOrderForm.part_name} (${partOrderForm.quantity}x) from ${selectedStore?.store_name || 'Store'}. Dispatched to partner store.`);
         loadMechanicData();
       }
     } catch (err) {
@@ -945,25 +971,61 @@ export const MechanicDashboard = () => {
 
                       {/* 6. Spare Part Order Info & Status Display */}
                       {req?.spare_part_orders && req.spare_part_orders.length > 0 && (
-                        <div style={{ background: '#f8fafc', padding: '0.85rem 1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #cbd5e1', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                          <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
-                            Ordered Spare Part Information
+                        <div style={{ background: '#f8fafc', padding: '1rem', borderRadius: 'var(--radius-sm)', border: '1px solid #cbd5e1', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.4rem' }}>
+                            <div style={{ fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
+                              Ordered Spare Parts ({req.spare_part_orders.length})
+                            </div>
                           </div>
-                          {req.spare_part_orders.map(order => (
-                            <div key={order.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                              <div>
-                                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
-                                  Part: {order.part_name} <span style={{ color: 'var(--text-muted)' }}>(Qty: {order.quantity})</span>
+                          {req.spare_part_orders.map(order => {
+                            const unitPrice = order.spare_parts?.price || (order.quantity > 0 ? (order.price / order.quantity) : order.price);
+                            const sku = order.spare_parts?.sku_number || order.spare_parts?.part_number || '';
+                            const store = order.spare_part_stores || {};
+
+                            return (
+                              <div key={order.id} style={{ background: 'white', padding: '0.85rem 1rem', borderRadius: '6px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                  <div>
+                                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                                      {order.part_name} <span style={{ color: 'var(--primary)', fontWeight: 700 }}>(×{order.quantity})</span>
+                                    </div>
+                                    {sku && (
+                                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                        SKU / Part #: <strong>{sku}</strong>
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className={`status-badge ${order.status === 'DELIVERED' ? 'status-active' : order.status === 'DISPATCHED' ? 'status-in-progress' : 'status-pending'}`}>
+                                    {order.status === 'DISPATCHED' ? 'DISPATCHED / EN ROUTE' : `ORDER ${order.status}`}
+                                  </span>
                                 </div>
-                                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                                  Store: <strong>{order.spare_part_stores?.store_name || 'Partner Auto Store'}</strong> • ₹{order.price}
+
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.5rem', background: '#f8fafc', padding: '0.5rem 0.75rem', borderRadius: '4px', fontSize: '0.8rem' }}>
+                                  <div>
+                                    <span style={{ color: 'var(--text-secondary)' }}>Store:</span> <strong>{store.store_name || 'Partner Auto Store'}</strong>
+                                    {store.address && (
+                                      <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '2px' }}>
+                                        📍 {store.address}
+                                      </div>
+                                    )}
+                                    {store.phone && (
+                                      <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                                        📞 {store.phone}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div>
+                                    <div style={{ color: 'var(--text-secondary)' }}>
+                                      Unit Price: <strong>₹{unitPrice}</strong>
+                                    </div>
+                                    <div style={{ color: 'var(--text-primary)', fontWeight: 700, marginTop: '2px' }}>
+                                      Total: ₹{order.price}
+                                    </div>
+                                  </div>
                                 </div>
                               </div>
-                              <span className={`status-badge ${order.status === 'DELIVERED' ? 'status-active' : 'status-pending'}`}>
-                                Order {order.status}
-                              </span>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
 
@@ -1105,159 +1167,279 @@ export const MechanicDashboard = () => {
       {/* Spare Part Order Modal */}
       {showPartModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div className="card" style={{ maxWidth: '580px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
-            <h3 className="card-title" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Package size={20} color="var(--primary)" />
-              <span>Order Spare Part for Breakdown</span>
-            </h3>
-            <form onSubmit={handleSubmitPartOrder}>
-              <div className="form-group">
-                <label className="form-label">Pick from Catalog (Optional)</label>
-                <select className="form-input" onChange={handleSelectCatalogPart} value={partOrderForm.part_id}>
-                  <option value="">-- Select Catalog Part or Type Custom Below --</option>
-                  {catalogParts.map(part => (
-                    <option key={part.id} value={part.id}>
-                      {part.name} ({part.brand}) — ₹{part.price}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <div className="card" style={{ maxWidth: '640px', width: '100%', maxHeight: '92vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.75rem' }}>
+              <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.25rem', color: 'var(--primary)' }}>
+                <Package size={20} />
+                <span>Order Spare Part — Store Suggestions</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPartModal(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}
+              >
+                <XCircle size={20} />
+              </button>
+            </div>
 
-              <div className="form-group">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-                  <label className="form-label" style={{ marginBottom: 0 }}>Part Name / Description *</label>
-                  <button
-                    type="button"
-                    onClick={handleSearchStores}
-                    disabled={loadingStores}
-                    style={{ fontSize: '0.75rem', color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '3px' }}
-                  >
-                    <Search size={12} />
-                    <span>Find Stores</span>
-                  </button>
+            <form onSubmit={handleSubmitPartOrder} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {/* Step 1: Product & Quantity Selection */}
+              <div style={{ background: 'var(--bg-subtle)', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                    Quick Select from Catalog (Optional)
+                  </label>
+                  <select className="form-input" onChange={handleSelectCatalogPart} value={partOrderForm.part_id}>
+                    <option value="">-- Choose master product or enter custom name below --</option>
+                    {catalogParts.map(part => (
+                      <option key={part.id} value={part.id}>
+                        {part.name} ({part.brand || 'OEM'}) — ₹{part.price}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="e.g. 12V 45Ah Battery, Brake Pads, Alternator Belt"
-                  value={partOrderForm.part_name}
-                  onChange={(e) => handlePartNameInput(e.target.value)}
-                  onBlur={handleSearchStores}
-                  required
-                />
-              </div>
 
-              <div className="grid-2">
-                <div className="form-group">
-                  <label className="form-label">Quantity</label>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                    <label className="form-label" style={{ marginBottom: 0, fontWeight: 700, fontSize: '0.85rem' }}>
+                      Product Name or SKU / Part # *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleSearchStores}
+                      disabled={loadingStores}
+                      style={{ fontSize: '0.78rem', color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '3px' }}
+                    >
+                      <Search size={13} />
+                      <span>Search Stores</span>
+                    </button>
+                  </div>
                   <input
-                    type="number"
-                    min="1"
+                    type="text"
                     className="form-input"
-                    value={partOrderForm.quantity}
-                    onChange={(e) => {
-                      const qty = parseInt(e.target.value, 10) || 1;
-                      setPartOrderForm({ ...partOrderForm, quantity: qty });
-                      fetchAvailableStores(partOrderForm.part_id, partOrderForm.part_name, qty);
-                    }}
+                    placeholder="e.g. Brake Pad Set, Alternator Belt, BP-001, Exide 45Ah"
+                    value={partOrderForm.part_name}
+                    onChange={(e) => handlePartNameInput(e.target.value)}
+                    onBlur={handleSearchStores}
                     required
                   />
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Estimated Unit Price (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50"
-                    className="form-input"
-                    value={partOrderForm.price}
-                    onChange={(e) => setPartOrderForm({ ...partOrderForm, price: parseFloat(e.target.value) || 0 })}
-                  />
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                      Requested Quantity *
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newQty = Math.max(1, (parseInt(partOrderForm.quantity, 10) || 1) - 1);
+                          setPartOrderForm(prev => ({ ...prev, quantity: newQty }));
+                          fetchAvailableStores(partOrderForm.part_id, partOrderForm.part_name, newQty);
+                        }}
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '0.4rem 0.75rem', fontWeight: 800 }}
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min="1"
+                        className="form-input"
+                        style={{ textAlign: 'center', fontWeight: 800 }}
+                        value={partOrderForm.quantity}
+                        onChange={(e) => {
+                          const qty = Math.max(1, parseInt(e.target.value, 10) || 1);
+                          setPartOrderForm(prev => ({ ...prev, quantity: qty }));
+                          fetchAvailableStores(partOrderForm.part_id, partOrderForm.part_name, qty);
+                        }}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newQty = (parseInt(partOrderForm.quantity, 10) || 1) + 1;
+                          setPartOrderForm(prev => ({ ...prev, quantity: newQty }));
+                          fetchAvailableStores(partOrderForm.part_id, partOrderForm.part_name, newQty);
+                        }}
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '0.4rem 0.75rem', fontWeight: 800 }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                      Estimated Unit Price
+                    </label>
+                    <div style={{ height: '38px', display: 'flex', alignItems: 'center', padding: '0 0.75rem', background: 'white', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontWeight: 800, color: 'var(--primary)', fontSize: '1.05rem' }}>
+                      {partOrderForm.price > 0 ? `₹${parseFloat(partOrderForm.price).toLocaleString()}` : 'From store'}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* STORE SELECTION SECTION */}
-              <div className="form-group" style={{ marginTop: '0.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <label className="form-label" style={{ fontWeight: 800, marginBottom: 0, color: 'var(--text-primary)' }}>
-                    Available Stores * (Select one store to order)
+              {/* Step 2: Intelligent Store Suggestions */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+                  <label className="form-label" style={{ fontWeight: 800, marginBottom: 0, color: 'var(--text-primary)', fontSize: '0.95rem' }}>
+                    Suggested Stores & Real-Time Stock ({availableStores.length})
                   </label>
                   {loadingStores && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <RefreshCw size={11} className="spin" /> Searching stores...
+                    <span style={{ fontSize: '0.78rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                      <RefreshCw size={12} className="spin" /> Checking inventory & distances...
                     </span>
                   )}
                 </div>
 
                 {availableStores.length === 0 && !loadingStores ? (
-                  <div style={{ padding: '0.85rem', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 'var(--radius-sm)', fontSize: '0.85rem', color: '#b45309' }}>
-                    No stores currently found for "{partOrderForm.part_name || 'this item'}". Try clicking <strong>Find Stores</strong> or selecting a part from the catalog above.
+                  <div style={{ padding: '1.25rem', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 'var(--radius-md)', fontSize: '0.85rem', color: '#92400e', textAlign: 'center' }}>
+                    <Package size={28} style={{ margin: '0 auto 0.5rem', opacity: 0.8 }} />
+                    <p style={{ fontWeight: 700 }}>No stocked stores found for "{partOrderForm.part_name || 'this item'}"</p>
+                    <p style={{ fontSize: '0.8rem', color: '#b45309', marginTop: '2px' }}>
+                      Try selecting a part from the catalog dropdown or typing a standard item name (e.g. Brake Pad Set).
+                    </p>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxHeight: '200px', overflowY: 'auto', paddingRight: '0.25rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', maxHeight: '280px', overflowY: 'auto', paddingRight: '0.25rem' }}>
                     {availableStores.map(store => {
                       const isSelected = partOrderForm.store_id === store.store_id;
+                      const isSelectable = store.is_selectable !== false && store.has_sufficient_stock !== false;
+                      const unitPrice = store.unit_price || store.price || 0;
+                      const orderTotal = unitPrice * (parseInt(partOrderForm.quantity, 10) || 1);
+
+                      let badgeBg = '#e0e7ff';
+                      let badgeColor = '#3730a3';
+                      if (store.badge === 'Nearest') {
+                        badgeBg = '#dcfce7';
+                        badgeColor = '#166534';
+                      } else if (store.badge === 'Lowest price') {
+                        badgeBg = '#fef3c7';
+                        badgeColor = '#92400e';
+                      } else if (!isSelectable) {
+                        badgeBg = '#fee2e2';
+                        badgeColor = '#991b1b';
+                      }
 
                       return (
                         <div
                           key={store.store_id}
-                          onClick={() => handleSelectStore(store)}
+                          onClick={() => {
+                            if (isSelectable) handleSelectStore(store);
+                          }}
                           style={{
-                            padding: '0.75rem 0.9rem',
-                            border: isSelected ? '2px solid #2563eb' : '1px solid var(--border)',
+                            padding: '0.9rem 1rem',
+                            border: isSelected
+                              ? '2px solid #2563eb'
+                              : !isSelectable
+                                ? '1px dashed #cbd5e1'
+                                : '1px solid var(--border)',
                             borderRadius: 'var(--radius-md)',
-                            background: isSelected ? '#eff6ff' : 'var(--bg-subtle)',
-                            cursor: 'pointer',
+                            background: isSelected ? '#eff6ff' : !isSelectable ? '#f8fafc' : 'var(--bg-card)',
+                            opacity: isSelectable ? 1 : 0.65,
+                            cursor: isSelectable ? 'pointer' : 'not-allowed',
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
                             gap: '0.75rem',
-                            transition: 'all 0.15s ease'
+                            transition: 'all 0.15s ease',
+                            boxShadow: isSelected ? '0 0 0 1px #2563eb' : 'none'
                           }}
                         >
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <span style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', flex: 1 }}>
+                            {/* Store Header & Badges */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
                                 {store.store_name}
                               </span>
                               {store.verified && <ShieldCheck size={14} color="var(--primary)" />}
+                              
+                              {store.badge && (
+                                <span
+                                  style={{
+                                    fontSize: '0.7rem',
+                                    fontWeight: 800,
+                                    padding: '0.15rem 0.45rem',
+                                    borderRadius: '4px',
+                                    background: badgeBg,
+                                    color: badgeColor,
+                                    textTransform: 'uppercase',
+                                    letterSpacing: '0.02em'
+                                  }}
+                                >
+                                  {store.badge}
+                                </span>
+                              )}
+
                               {store.distance_km !== null && (
                                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', background: 'white', padding: '0.1rem 0.35rem', borderRadius: '4px', border: '1px solid var(--border)' }}>
-                                  📍 {store.distance_km} km
+                                  📍 {store.distance_km} km away
                                 </span>
                               )}
                             </div>
+
+                            {/* Address & Part SKU */}
                             <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                              {store.address}
+                              📍 {store.address || 'Hyderabad'} • SKU: <code>{store.part_number || store.sku_number || 'PRT-OEM'}</code>
                             </div>
-                            <div style={{ fontSize: '0.78rem', color: '#16a34a', fontWeight: 600 }}>
-                              {store.brand ? `${store.brand} • ` : ''}
-                              {typeof store.stock_quantity === 'number' ? `Stock: ${store.stock_quantity} available` : store.stock_quantity}
+
+                            {/* Real-time Stock Status */}
+                            <div style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              {isSelectable ? (
+                                <span style={{ color: '#16a34a', fontWeight: 700 }}>
+                                  ✓ Stock: {store.stock_quantity} units available
+                                </span>
+                              ) : (
+                                <span style={{ color: '#dc2626', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <AlertTriangle size={13} />
+                                  <span>Insufficient Stock ({store.stock_quantity || 0} in stock, need {partOrderForm.quantity})</span>
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.35rem' }}>
-                            {store.price > 0 && (
-                              <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--primary)' }}>
-                                ₹{store.price}
+                          {/* Pricing & Selection Action */}
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem', minWidth: '120px' }}>
+                            <div style={{ textAlign: 'right' }}>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--primary)' }}>
+                                ₹{unitPrice.toLocaleString()}<span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>/unit</span>
                               </div>
-                            )}
+                              {orderTotal > 0 && (
+                                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                                  Total: ₹{orderTotal.toLocaleString()}
+                                </div>
+                              )}
+                            </div>
+
                             <button
                               type="button"
+                              disabled={!isSelectable}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleSelectStore(store);
+                                if (isSelectable) handleSelectStore(store);
                               }}
                               className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
-                              style={{ padding: '0.25rem 0.6rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              style={{
+                                padding: '0.35rem 0.75rem',
+                                fontSize: '0.8rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontWeight: 700
+                              }}
                             >
                               {isSelected ? (
                                 <>
-                                  <Check size={12} />
+                                  <Check size={13} />
                                   <span>Selected</span>
                                 </>
-                              ) : (
+                              ) : isSelectable ? (
                                 <span>Select</span>
+                              ) : (
+                                <span>Out of Stock</span>
                               )}
                             </button>
                           </div>
@@ -1268,18 +1450,42 @@ export const MechanicDashboard = () => {
                 )}
               </div>
 
-              <div className="form-group" style={{ marginTop: '0.75rem' }}>
-                <label className="form-label">Mechanic Notes / Urgency</label>
+              {/* Step 3: Selected Order Review Confirmation */}
+              {partOrderForm.store_id && (
+                <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '0.85rem 1rem', borderRadius: 'var(--radius-md)', fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  <div style={{ fontWeight: 800, color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <CheckCircle2 size={16} />
+                    <span>Order Confirmation Summary</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', color: '#14532d', fontSize: '0.85rem' }}>
+                    <span>Part: <strong>{partOrderForm.part_name}</strong> × {partOrderForm.quantity}</span>
+                    <span>Store: <strong>{partOrderForm.store_name || 'Selected Partner Store'}</strong></span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', color: '#14532d', fontSize: '0.9rem', fontWeight: 800, borderTop: '1px solid #dcfce7', paddingTop: '0.35rem', marginTop: '0.2rem' }}>
+                    <span>Order Total:</span>
+                    <span style={{ color: 'var(--primary)', fontSize: '1.05rem' }}>
+                      ₹{((parseFloat(partOrderForm.price) || 0) * (parseInt(partOrderForm.quantity, 10) || 1)).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Step 4: Mechanic Notes */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                  Mechanic Notes / Urgency (Optional)
+                </label>
                 <textarea
                   className="form-input"
                   rows="2"
-                  placeholder="e.g. Urgent delivery needed on NH-65 roadside"
+                  placeholder="e.g. Urgent on-road breakdown on NH-65, bring with mounting bracket"
                   value={partOrderForm.notes}
                   onChange={(e) => setPartOrderForm({ ...partOrderForm, notes: e.target.value })}
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', alignItems: 'center', marginTop: '1.25rem' }}>
+              {/* Step 5: Modal Footer Actions */}
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', alignItems: 'center', marginTop: '0.5rem', borderTop: '1px solid var(--border)', paddingTop: '0.75rem' }}>
                 <button type="button" onClick={() => setShowPartModal(false)} className="btn btn-secondary btn-sm">
                   Cancel
                 </button>
@@ -1292,10 +1498,12 @@ export const MechanicDashboard = () => {
                     borderColor: partOrderForm.store_id ? '#2563eb' : '#94a3b8',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '6px'
+                    gap: '6px',
+                    fontWeight: 800,
+                    padding: '0.5rem 1.25rem'
                   }}
                 >
-                  <Package size={15} />
+                  <Package size={16} />
                   <span>{actionLoadingId === partOrderForm.request_id ? 'Placing Order...' : 'Place Part Order'}</span>
                 </button>
               </div>
